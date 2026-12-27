@@ -1,6 +1,6 @@
 # Depotdaten (privat)
 
-Private Daten für [MarketApp](https://github.com/sunrisepoolstats/MarketApp). Dieses Repository muss privat bleiben.
+Private Daten für [MarketApp](https://github.com/officeimmobase/market). Dieses Repository muss privat bleiben.
 
 | Datei | Inhalt | Wer schreibt |
 | --- | --- | --- |
@@ -13,4 +13,4 @@ Private Daten für [MarketApp](https://github.com/sunrisepoolstats/MarketApp). D
 
 Der tägliche Prüflauf (`.github/workflows/daily-check.yml`) holt den Code der App aus dem öffentlichen Repository. Für Push-Meldungen braucht er das Secret `NTFY_TOPIC`.
 
-Einrichtung: [Anleitung für ein weiteres Depot](https://github.com/sunrisepoolstats/MarketApp/blob/main/docs/WEITERES-DEPOT.md)
+Einrichtung: [Anleitung für ein weiteres Depot](https://github.com/officeimmobase/market/blob/main/docs/WEITERES-DEPOT.md)

@@ -147,7 +147,7 @@ function viewWelcome() {
       <p>${profile.linked ? `Dieser Link öffnet das Depot <strong>${esc(profile.label)}</strong> (Daten: <code>${esc(profile.owner)}/${esc(profile.repo)}</code>). Es ist in diesem Browser noch nicht verbunden.` : 'Die App ist noch nicht mit deinem privaten Daten-Repository verbunden.'} Gib einmal pro Gerät deinen Zugriffsschlüssel ein; er bleibt nur in diesem Browser gespeichert.</p>
       <p><a class="btn primary" href="#/einstellungen">Verbindung einrichten</a> <button class="btn" id="scan">QR-Code scannen</button></p>
       <p class="muted small">Ist die App auf dem Computer schon eingerichtet? Dort unter ⚙︎ «Auf das Handy übertragen» wählen und hier den QR-Code scannen.</p>
-      <p class="muted">Wie du den Schlüssel erstellst, steht in der <a href="https://github.com/sunrisepoolstats/MarketApp/blob/main/docs/ANLEITUNG.md" target="_blank" rel="noopener">Anleitung</a>.</p>
+      <p class="muted">Wie du den Schlüssel erstellst, steht in der <a href="https://github.com/officeimmobase/market/blob/main/docs/ANLEITUNG.md" target="_blank" rel="noopener">Anleitung</a>.</p>
     </section>`;
   document.getElementById('scan').onclick = () => scanTransfer(applyTransfer);
 }

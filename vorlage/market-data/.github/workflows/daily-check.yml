@@ -54,7 +54,7 @@ jobs:
         if: steps.guard.outputs.skip != 'true'
         uses: actions/checkout@v5
         with:
-          repository: sunrisepoolstats/MarketApp
+          repository: officeimmobase/market
           path: app
 
       - uses: actions/setup-node@v5
@@ -71,7 +71,7 @@ jobs:
           # externen Auslöser). Geplant: Meldung um 12:00 Uhr Zürich.
           NOTIFY_NOW: ${{ github.event_name == 'workflow_dispatch' && inputs.sofort && '1' || '' }}
           # Die Meldung öffnet die App direkt mit den Daten dieses Repositorys
-          APP_URL: https://sunrisepoolstats.github.io/MarketApp/?daten=${{ github.repository }}
+          APP_URL: https://officeimmobase.github.io/market/?daten=${{ github.repository }}
 
       - name: Ergebnis speichern
         if: steps.guard.outputs.skip != 'true'

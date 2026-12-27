@@ -61,7 +61,7 @@ Keine Abhängigkeiten, kein Build-Schritt. Node 20 oder neuer.
 ```sh
 npm test                 # Tests der Regel- und Depotlogik und des Prüflaufs
 npm run serve            # App lokal unter http://localhost:8080
-node check/run.mjs --data ../marketapp-data --dry-run   # Prüflauf ohne Push
+node check/run.mjs --data ../market-data --dry-run   # Prüflauf ohne Push
 ```
 
 Schlüssel aufs Handy übertragen (`js/transfer.js`): QR-Code mit AES-GCM-verschlüsseltem Inhalt, Schlüssel per PBKDF2 (600'000 Runden) aus einem 8-stelligen Code, der nur auf dem Bildschirm steht; Ablauf nach 5 Minuten (mitverschlüsselt); Lesen mit der Kamera in der App (BarcodeDetector oder jsQR). QR-Bibliotheken gebündelt in `js/vendor/qr.js`.

@@ -5,7 +5,7 @@ Für ein Depot, das getrennt vom privaten geführt wird, zum Beispiel das einer 
 | Depot | Link |
 | --- | --- |
 | Privat | `https://sunrisepoolstats.github.io/MarketApp/` |
-| Weiteres | `https://sunrisepoolstats.github.io/MarketApp/?daten=KONTO/REPOSITORY&name=NAME` |
+| Weiteres | `https://officeimmobase.github.io/market/?daten=KONTO/REPOSITORY&name=NAME` |
 
 - `KONTO/REPOSITORY` ist das private Daten-Repository auf GitHub, z.B. `meine-firma/market-data`.
 - `NAME` erscheint oben in der App, z.B. `Firma`. Ohne Angabe steht dort der Kontoname.
@@ -20,7 +20,7 @@ Die Vorlage liegt in [`vorlage/market-data`](../vorlage/market-data): leeres Dep
 
 **Mit Claude:** Im Projekt, das mit dem Daten-Repository verbunden ist, schreiben:
 
-> Übernimm die Startvorlage aus dem Ordner vorlage/market-data von https://github.com/sunrisepoolstats/MarketApp unverändert ins Hauptverzeichnis unseres Daten-Repositorys, auf den Branch main. Auch die versteckten Dateien (.github, .gitignore).
+> Übernimm die Startvorlage aus dem Ordner vorlage/market-data von https://github.com/officeimmobase/market unverändert ins Hauptverzeichnis unseres Daten-Repositorys, auf den Branch main. Auch die versteckten Dateien (.github, .gitignore).
 
 **Von Hand:** im Konto des Daten-Repositorys anmelden, dort **Add file → Create new file** wählen und drei Dateien anlegen:
 

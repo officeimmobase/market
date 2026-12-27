@@ -17,10 +17,10 @@ Diese Anleitung führt einmalig durch die Einrichtung. Du brauchst dafür etwa 2
 
 ## 1. App veröffentlichen
 
-1. Öffne <https://github.com/sunrisepoolstats/MarketApp/settings/pages>.
+1. Öffne <https://github.com/officeimmobase/market/settings/pages>.
 2. Unter **Build and deployment** bei **Source** «Deploy from a branch» wählen.
 3. Bei **Branch** «main» und daneben «/ (root)» wählen, dann **Save**.
-4. Nach ein bis zwei Minuten ist die App erreichbar unter <https://sunrisepoolstats.github.io/MarketApp/>.
+4. Nach ein bis zwei Minuten ist die App erreichbar unter <https://officeimmobase.github.io/market/?daten=officeimmobase/market-data&name=Immobase>.
 
 Die Seite ist öffentlich, enthält aber keine Daten. Ohne deinen Schlüssel zeigt sie nur die Begrüssung.
 
@@ -28,7 +28,7 @@ Die Seite ist öffentlich, enthält aber keine Daten. Ohne deinen Schlüssel zei
 
 1. Installiere auf dem Handy die App **ntfy** (App Store oder Google Play, gratis, ohne Konto).
 2. In ntfy auf **+** tippen und den Kanalnamen eingeben, den du von Claude erhalten hast (eine lange Zufallsfolge). Server: «ntfy.sh» lassen. **Subscribe** tippen.
-3. Öffne am Computer <https://github.com/sunrisepoolstats/marketapp-data/settings/secrets/actions>.
+3. Öffne am Computer <https://github.com/officeimmobase/market-data/settings/secrets/actions>.
 4. **New repository secret** klicken.
    - Name: `NTFY_TOPIC`
    - Secret: derselbe Kanalname wie im Handy
@@ -40,7 +40,7 @@ Wer den Kanalnamen kennt, könnte die Meldungen mitlesen. Deshalb ist er lang un
 
 Der Prüflauf läuft automatisch Montag bis Freitag um 23:30 Uhr (Winterzeit; im Sommer 00:30 Uhr), nach Börsenschluss in New York. Die Push-Meldung dazu kommt am nächsten Tag um 12:00 Uhr (ein Lauf, den du von Hand startest, meldet sich sofort). Den ersten Lauf startest du von Hand:
 
-1. Öffne <https://github.com/sunrisepoolstats/marketapp-data/actions>.
+1. Öffne <https://github.com/officeimmobase/market-data/actions>.
 2. Links **Täglicher Prüflauf** wählen, rechts **Run workflow** und nochmals **Run workflow** klicken.
 3. Nach ein bis zwei Minuten erscheint ein grüner Haken. Ein Klick auf den Lauf und dann auf **check** zeigt das Protokoll. Zeilen mit «Hinweis:» nennen Titel, deren Kurs nicht geladen werden konnte oder deren Börsenkürzel nicht passt. Diese Kürzel korrigierst du später in der App (Titel anklicken, **Korrigieren**, Feld «Kürzel bei Yahoo Finance»).
 
@@ -53,14 +53,14 @@ Der Schlüssel erlaubt der App, deine Daten im privaten Repository zu lesen und 
 1. Öffne <https://github.com/settings/personal-access-tokens/new>.
 2. **Token name:** `MarketApp`
 3. **Expiration:** «Custom» und ein Datum in einem Jahr (danach einfach einen neuen erstellen).
-4. **Repository access:** «Only select repositories» und **marketapp-data** auswählen.
+4. **Repository access:** «Only select repositories» und **market-data** auswählen.
 5. **Permissions** → **Repository permissions** → **Contents** auf «Read and write» stellen. Alles andere so lassen.
 6. Ganz unten **Generate token** klicken und den Schlüssel (beginnt mit `github_pat_`) kopieren. GitHub zeigt ihn nur einmal.
 
 ## 5. App öffnen und verbinden
 
-1. Öffne <https://sunrisepoolstats.github.io/MarketApp/> und klicke **Verbindung einrichten**.
-2. Konto `sunrisepoolstats` und Repository `marketapp-data` sind schon eingetragen. Füge den Schlüssel ein und klicke **Speichern und verbinden**.
+1. Öffne <https://officeimmobase.github.io/market/?daten=officeimmobase/market-data&name=Immobase> und klicke **Verbindung einrichten**.
+2. Konto `officeimmobase` und Repository `market-data` sind schon eingetragen. Füge den Schlüssel ein und klicke **Speichern und verbinden**.
 3. Auf dem Handy musst du nichts abtippen: am Computer unter ⚙︎ **Auf ein anderes Gerät übertragen** → **QR-Code anzeigen**. Auf dem Handy die App öffnen, **QR-Code scannen** tippen, die Kamera auf den Bildschirm richten und den Code eintippen, der unter dem QR-Code steht. Das überträgt auch den Claude-Schlüssel (Schritt 7), falls er am Computer schon eingetragen ist.
 4. Tipp: auf dem Handy im Browser «Zum Home-Bildschirm hinzufügen», dann öffnet sich die App wie eine normale App. Mach die Übertragung am besten erst danach und direkt in der Home-Bildschirm-App, weil sie auf dem iPhone ihren eigenen Speicher hat.
 
@@ -124,9 +124,9 @@ Der Schlüssel bleibt nur im Browser des jeweiligen Geräts und geht nur an Anth
 
 Am Anfang liegen alle Positionen im **Hauptdepot**. Unter **Depots** kannst du:
 
-1. Beim Hauptdepot **Bearbeiten** klicken und Bank und Zweck eintragen (z.B. «Swissquote», «Langfristig»).
-2. Mit **Neues Depot** weitere anlegen, z.B. «Migros Bank» mit Zweck «Rohstoffe». Der Zweck ist frei wählbar; gleiche Zwecke werden zusammengezählt.
-3. Positionen verschieben: unter **Depots** den Titel anklicken, **Korrigieren**, unter **Depot** das neue Depot wählen und als Grund z.B. «Liegt bei der Migros Bank» angeben.
+1. Beim Hauptdepot **Bearbeiten** klicken und Bank und Zweck eintragen (z.B. «Bank A», «Langfristig»).
+2. Mit **Neues Depot** weitere anlegen, z.B. «Bank B» mit Zweck «Rohstoffe». Der Zweck ist frei wählbar; gleiche Zwecke werden zusammengezählt.
+3. Positionen verschieben: unter **Depots** den Titel anklicken, **Korrigieren**, unter **Depot** das neue Depot wählen und als Grund z.B. «Liegt bei der Bank B» angeben.
 
 Danach stehen oben auf den Seiten Knöpfe für **Alle** oder ein einzelnes Depot. Unter **Depots → Depots vergleichen und verwalten** siehst du die Summen nach Depot, nach Bank und nach Zweck; ein Klick auf einen Namen filtert danach. Liegt derselbe Titel in zwei Depots, sind es zwei getrennte Positionen mit eigenem Einstand.
 
@@ -190,14 +190,14 @@ Mit **Zurückstellen** wählst du, wann sich ein Signal wieder meldet:
 - **Dividende gutgeschrieben:** **Dividende erfassen**, Betrag laut Bankbeleg.
 - **Spontane Idee:** Trade trotzdem erfassen, «Keine Regel» wählen. Er wird als Regelbruch markiert und zählt in der Auswertung.
 - **Abspaltung, Split, Gratisaktien:** Titel anklicken, **Korrigieren**, Grund angeben.
-- **Etwa vierteljährlich:** Depot in der App mit den Auszügen von Swissquote und Migros Bank vergleichen.
+- **Etwa vierteljährlich:** Depot in der App mit den Bankauszügen vergleichen.
 
 ## Wenn etwas nicht geht
 
 | Problem | Lösung |
 | --- | --- |
 | «Der Zugriffsschlüssel ist ungültig oder abgelaufen» | Neuen Schlüssel erstellen (Schritt 4) und unter ⚙︎ eingeben |
-| «Daten-Repository nicht gefunden» | Beim Schlüssel prüfen, ob **marketapp-data** ausgewählt und Contents auf «Read and write» steht |
+| «Daten-Repository nicht gefunden» | Beim Schlüssel prüfen, ob **market-data** ausgewählt und Contents auf «Read and write» steht |
 | Titel zeigt «kein Kurs» | Börsenkürzel prüfen: auf <https://finance.yahoo.com> den Titel suchen und das Kürzel mit Endung übernehmen (z.B. `.AX` Australien, `.TO` Toronto, `.L` London) |
 | Keine Push-Meldung | In ntfy denselben Kanalnamen wie im Secret `NTFY_TOPIC`? Push kommt nur, wenn eine Regel **neu** auslöst |
 | Chat: «Schlüssel ungültig» | Schlüssel auf platform.claude.com prüfen oder neu erstellen (Schritt 7) |

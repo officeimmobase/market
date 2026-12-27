@@ -96,7 +96,7 @@ export function viewChatSettings(el) {
   const s = loadClaudeSettings();
   el.innerHTML = `
     <h2>Chat mit Claude</h2>
-    <p class="muted">Für den Chat brauchst du einen eigenen Schlüssel für die Claude-Schnittstelle (beginnt mit <code>sk-ant-</code>). Er wird nur in diesem Browser gespeichert und nur an Anthropic geschickt, nie ins Repository. Wie du ihn erstellst, steht in der <a href="https://github.com/sunrisepoolstats/MarketApp/blob/main/docs/ANLEITUNG.md#7-chat-mit-claude-einrichten" target="_blank" rel="noopener">Anleitung, Schritt 7</a>.</p>
+    <p class="muted">Für den Chat brauchst du einen eigenen Schlüssel für die Claude-Schnittstelle (beginnt mit <code>sk-ant-</code>). Er wird nur in diesem Browser gespeichert und nur an Anthropic geschickt, nie ins Repository. Wie du ihn erstellst, steht in der <a href="https://github.com/officeimmobase/market/blob/main/docs/ANLEITUNG.md#7-chat-mit-claude-einrichten" target="_blank" rel="noopener">Anleitung, Schritt 7</a>.</p>
     <form class="form" id="cf">
       <label>Claude-Schlüssel<input name="apiKey" type="password" autocomplete="off" placeholder="${s.apiKey ? 'gespeichert, zum Ändern neu eingeben' : 'sk-ant-…'}"></label>
       <div class="grid2">
@@ -883,7 +883,7 @@ export async function viewChat(main, ctx) {
     pane.innerHTML = `<h2>Chat mit Claude einrichten</h2>
       <p>Für den Chat brauchst du einen eigenen Schlüssel für die Claude-Schnittstelle. Das dauert etwa 10 Minuten und kostet nur, was du tatsächlich nutzt.</p>
       <ol>
-        <li>Schlüssel erstellen: Anleitung <a href="https://github.com/sunrisepoolstats/MarketApp/blob/main/docs/ANLEITUNG.md#7-chat-mit-claude-einrichten" target="_blank" rel="noopener">Schritt 7</a>.</li>
+        <li>Schlüssel erstellen: Anleitung <a href="https://github.com/officeimmobase/market/blob/main/docs/ANLEITUNG.md#7-chat-mit-claude-einrichten" target="_blank" rel="noopener">Schritt 7</a>.</li>
         <li>Unter <a href="#/einstellungen">Einstellungen</a> im Abschnitt «Chat mit Claude» einfügen und «Verbindung testen» klicken.</li>
       </ol>
       <div class="modecard"><h3>Schlüssel schon auf dem Computer eingetragen?</h3>
