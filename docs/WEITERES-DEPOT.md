@@ -70,4 +70,4 @@ Für Claude gilt dabei:
 2. `.github/workflows/daily-check.yml` mit der Vorlage abgleichen. Eigene Anpassungen behalten, etwa den Zusatz `&name=…` in `APP_URL`.
 3. `BUCHE_ERTRAEGE: '1'` und `journal.json` in der Zeile `git add` gehören zusammen. Mit nur dem ersten würde jede Nacht erneut ins freie Geld gebucht.
 4. Datendateien (`depot.json`, `journal.json`, `rules.json`, `watchlist.json`) nie mit der Vorlage überschreiben.
-5. Danach strukturierte Produkte ohne `product` nennen und nach den Factsheets fragen, siehe [Strukturiertes Produkt erfassen](STRUKTURIERTE-PRODUKTE.md).
+5. Danach strukturierte Produkte ohne `product` nennen und die Angaben aus dem öffentlich abrufbaren Factsheet ergänzen, siehe [Strukturiertes Produkt erfassen](STRUKTURIERTE-PRODUKTE.md).
