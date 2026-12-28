@@ -2,6 +2,7 @@ import { store, newId, todayIso } from './store.js';
 import { loadSettings, saveSettings, clearSettings, Repo } from './github.js';
 import { esc, num, chf, pct, cls, date, dateTime, toast, modal, formData, busy } from './ui.js';
 import { valuate, applyTrade, tradesInMonth, ruleAdherence, fxRate, posKey, filterPositions, groupTotals, fillStartPrices, withStart, basisMap, applyDividend, dividendStats } from './engine/portfolio.js';
+import { INCOME_TYPES, withIncome, incomeByType, bookIncome, bookExpected, skippedEntry, correctIncome, couponsOf, nextCoupon, dividendTax } from './engine/income.js';
 import { RULE_TYPES, GROUPS, ACTION_LABELS, LEVELS, signalLevel, describeRule, validateRule, parseSteps, appliesTo, applySnoozes, addMonths, buysInMonth } from './engine/rules.js';
 import { viewChat, viewChatSettings, loadClaudeSettings, saveClaudeSettings, startPositionChat, thesisCheckPrompt, THESIS_VERDICTS } from './chat.js';
 import { showTransfer, scanTransfer } from './transfer.js';
@@ -484,6 +485,7 @@ function bindCommon() {
   main.querySelectorAll('[data-trade]').forEach((b) => (b.onclick = () => openTradeForm(b.dataset.trade || null, b.dataset.depot || defaultDepot)));
   main.querySelectorAll('[data-pos]').forEach((el) => (el.onclick = () => openPosition(el.dataset.pos)));
   main.querySelectorAll('[data-adddiv]').forEach((b) => (b.onclick = () => openDividendForm(defaultDepot)));
+  main.querySelectorAll('[data-confirm]').forEach((b) => (b.onclick = () => openExpected(b.dataset.confirm)));
 }
 
 function rulesChangedSinceRun() {
@@ -536,7 +538,7 @@ function viewStart() {
   const view = getView();
   const inView = viewDepots_(view);
   const ids = new Set(inView.map((x) => x.id));
-  const v = valuate(filterPositions(d.depot, view), d.prices.quotes, d.prices.fx, d.depot.depots);
+  const v = withIncome(valuate(filterPositions(d.depot, view), d.prices.quotes, d.prices.fx, d.depot.depots), d.journal, d.depot.depots, inView.map((x) => x.id));
   const rows = signalRows(view);
   const count = (l) => rows.filter((r) => r.level === l).length;
   const todo = [...rows.filter((r) => r.level === 'urgent'), ...rows.filter((r) => r.level === 'plan')];
@@ -546,8 +548,8 @@ function viewStart() {
 
   const perDepot = inView.length > 1
     ? inView.map((x) => {
-        const g = valuate(d.depot.positions.filter((p) => p.depotId === x.id), d.prices.quotes, d.prices.fx, d.depot.depots);
-        return g.rows.length ? `${esc(x.name)} ${pct(g.costTotalChf ? (g.pnlChf / g.costTotalChf) * 100 : null)}` : '';
+        const g = withIncome(valuate(d.depot.positions.filter((p) => p.depotId === x.id), d.prices.quotes, d.prices.fx, d.depot.depots), d.journal, d.depot.depots, [x.id]);
+        return g.rows.length ? `${esc(x.name)} ${pct(g.returnPct)}` : '';
       }).filter(Boolean)
     : (() => {
         const top = [...v.rows].sort((a, b) => (b.valueChf ?? 0) - (a.valueChf ?? 0))[0];
@@ -572,6 +574,7 @@ function viewStart() {
     ${viewChips()}
     ${!d.signals ? '<p class="note">Der tägliche Prüflauf hat noch nicht stattgefunden. Kurse und Signale erscheinen nach dem ersten Lauf (siehe Anleitung, Schritt 4).</p>' : ''}
     ${d.rules.rules.filter((r) => r.enabled).length === 0 ? '<p class="note">Noch keine aktiven Regeln. Lege deine Strategie unter <a href="#/regeln">Regeln</a> fest.</p>' : ''}
+    ${incomeAsk(view)}
     <div class="tiles">
       ${tile('signale', 'Signale', `
         <span class="cnt">${cnt('urgent')}${cnt('plan')}${cnt('watch')}</span>
@@ -579,7 +582,7 @@ function viewStart() {
         ${todo.length > 3 ? `<small class="muted">und ${todo.length - 3} weitere</small>` : ''}
         ${!todo.length && d.signals ? '<span class="todo"><span>Heute ist nichts zu tun.</span></span>' : ''}
         ${later.length ? `<small class="muted">${later.length} zurückgestellt: ${esc(later.slice(0, 3).map((r) => r.item.symbol).join(', '))}${later.length > 3 ? ' …' : ''}</small>` : ''}`, true)}
-      ${tile('depots', 'Depots', `<span class="big">${chf(v.totalChf)}</span><small class="${cls(v.pnlChf)}"><b>${pct(v.costTotalChf ? (v.pnlChf / v.costTotalChf) * 100 : null)}</b> seit Start</small><small class="muted lines">${perDepot.join('<br>')}</small>`)}
+      ${tile('depots', 'Depots', `<span class="big">${chf(v.totalChf)}</span><small class="${cls(v.returnChf)}"><b>${pct(v.returnPct)}</b> seit Start</small><small class="muted lines">${perDepot.join('<br>')}</small>`)}
       ${tile('rangliste', 'Kaufideen', buy.length ? `<span class="big">${esc(buy[0].symbol)}</span><small class="muted">Platz 1 der Rangliste</small><small class="muted lines">${buy.slice(1, 3).map((x, i) => `${i + 2}. ${esc(shortName(x))}`).join('<br>')}<br>${wl} Titel auf der Watchlist</small>` : `<span class="big">–</span><small class="muted">keine Kaufkandidaten</small><small class="muted lines">${wl} Titel auf der Watchlist</small>`)}
       ${tile('geld', 'Freies Geld', cashDepots.length ? `<span class="big ${cash < 0 ? 'neg' : ''}">${chf(cash)}</span>${shownCash.length > 1 ? `<small class="muted">${shownCash.map((x) => `${esc(x.name)} ${chf(x.cashChf)}`).join(' · ')}</small>` : '<small class="muted">CHF</small>'}${budgets.length ? `<small class="muted lines">Käufe im ${monthName()}:<br>${budgets.map((b) => `${esc(b.x.name)} ${b.bought} von ${b.budget}`).join(', ')}</small>` : ''}` : '<span class="big">–</span><small class="muted">nicht erfasst</small>')}
       ${tile('thesen', 'Thesen und Termine', !th.length ? '<span class="big">–</span><small class="muted">keine Titel mit Thesen-Check</small>'
@@ -595,10 +598,12 @@ function viewStart() {
 function viewMoney() {
   const d = store.data;
   const list = viewDepots_();
-  const divs = dividendStats(d.journal, { depotIds: list.map((x) => x.id), today: todayIso() });
+  const year = todayIso().slice(0, 4);
+  const inc = incomeByType(d.journal, { depotIds: list.map((x) => x.id), year });
   const limitRule = d.rules.rules.find((r) => r.enabled && r.type === 'max_trades_month');
   main.innerHTML = `
     ${viewChips()}
+    ${incomeAsk()}
     ${list.map((x) => {
       const b = buyBudget(x.id);
       const c = freeCash(x.id);
@@ -608,15 +613,21 @@ function viewMoney() {
           <dt>Barbestand</dt><dd class="${x.cashChf < 0 ? 'neg' : ''}">${x.cashChf != null ? `CHF ${chf(x.cashChf)}` : 'nicht erfasst'}</dd>
           ${c?.reserve != null ? `<dt>Reserve, mindestens ${esc(c.pct)} %</dt><dd>CHF ${chf(c.reserve)}</dd><dt>frei für Käufe</dt><dd><strong>CHF ${chf(c.free)}</strong></dd>` : ''}
           <dt>Käufe im ${monthName()}</dt><dd>${b.bought}${b.budget != null ? ` von ${b.budget}` : ''}</dd>
-          <dt>Dividenden zum Reinvestieren</dt><dd>CHF ${chf(x.dividendPoolChf || 0)}</dd>
+          <dt>Erträge zum Reinvestieren</dt><dd>CHF ${chf(x.dividendPoolChf || 0)}</dd>
         </dl>
       </section>`;
     }).join('')}
     <section class="card">
-      <div class="row-between"><h2>Dividenden ${todayIso().slice(0, 4)}</h2><button class="btn small" data-adddiv>Dividende erfassen</button></div>
-      <p>CHF ${chf(divs.yearChf)} <span class="muted">netto, nach Quellensteuer</span></p>
+      <div class="row-between"><h2>Erträge ${year}</h2><button class="btn small" data-adddiv>Ertrag erfassen</button></div>
+      <dl class="facts">
+        ${Object.entries({ dividend: 'Dividenden', coupon: 'Coupons', interest: 'Zinsen', vst_refund: 'Zurückerstattete VST' }).filter(([k]) => inc[k] || k === 'dividend').map(([k, l]) => `<dt>${l}</dt><dd>CHF ${chf(inc[k], 2)}</dd>`).join('')}
+        <dt>Total netto</dt><dd><strong>CHF ${chf(inc.totalChf, 2)}</strong></dd>
+        ${inc.vstOpenChf ? `<dt>Noch ausstehende VST</dt><dd>CHF ${chf(inc.vstOpenChf, 2)}</dd>` : ''}
+      </dl>
+      ${incomeByTitle(list.map((x) => x.id), year)}
       <p class="muted small">Trades im ${monthName()} über alle Depots: ${tradesInMonth(d.journal, todayIso())}${limitRule ? ` von höchstens ${esc(limitRule.params.count)}` : ''}.</p>
-    </section>`;
+    </section>
+    ${expectedSection(list.map((x) => x.id))}`;
   bindCommon();
   main.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => openDepot(b.dataset.edit)));
 }
@@ -648,9 +659,9 @@ function viewMore() {
   const link = (href, title, text) => `<a class="moreitem" href="#/${href}"><strong>${title}</strong><small class="muted">${text}</small></a>`;
   main.innerHTML = `<section class="card morelist">
     ${link('regeln', 'Regeln', 'Deine Strategie festlegen und ändern')}
-    ${link('journal', 'Journal', 'Trades, Dividenden, Änderungen')}
+    ${link('journal', 'Journal', 'Trades, Erträge, Änderungen')}
     ${link('auswertung', 'Auswertung', 'Regeltreue und realisierte Gewinne')}
-    ${link('geld', 'Freies Geld', 'Barbestand, Reserve, Dividenden')}
+    ${link('geld', 'Freies Geld', 'Barbestand, Reserve, Erträge')}
     ${link('thesen', 'Thesen und Termine', 'Thesen-Check und Wiedervorlagen')}
     ${link('chat', 'Chat', 'Analyse und Regel-Assistent')}
     ${link('einstellungen', 'Einstellungen', 'Verbindung, Push-Meldungen, Handy')}
@@ -669,7 +680,7 @@ function positionsSection() {
   const view = getView();
   const multi = multiDepot();
   const inView = viewDepots_(view);
-  const v = valuate(filterPositions(d.depot, view), d.prices.quotes, d.prices.fx, d.depot.depots);
+  const v = withIncome(valuate(filterPositions(d.depot, view), d.prices.quotes, d.prices.fx, d.depot.depots), d.journal, d.depot.depots, inView.map((x) => x.id));
   const rows = [...v.rows].sort((a, b) => (b.valueChf ?? 0) - (a.valueChf ?? 0));
   const defaultDepot = view.by === 'depot' ? view.value : null;
   const cash = inView.reduce((a, x) => a + (x.cashChf || 0), 0);
@@ -680,20 +691,20 @@ function positionsSection() {
   return `
     <section class="kpis">
       <div class="kpi"><span>Wertschriften</span><strong>CHF ${chf(v.totalChf)}</strong><small class="muted">mit Barbestand CHF ${chf(v.totalChf + cash)}</small></div>
-      <div class="kpi"><span title="gegenüber Startkurs bzw. Einstand, je nach Depot">Gewinn/Verlust seit Start</span><strong class="${cls(v.pnlChf)}">CHF ${chf(v.pnlChf)}</strong><small class="${cls(v.pnlChf)}">${pct(v.costTotalChf ? (v.pnlChf / v.costTotalChf) * 100 : null)}</small></div>
+      <div class="kpi"><span title="Kursgewinn oder -verlust plus erhaltene Zahlungen, gegenüber Startkurs bzw. Einstand, je nach Depot">Gesamtertrag seit Start</span><strong class="${cls(v.returnChf)}">CHF ${chf(v.returnChf)} <small>${pct(v.returnPct)}</small></strong><small class="muted">Kurs <span class="${cls(v.pnlChf)}">${chf(v.pnlChf)}</span> · Zahlungen <span class="${cls(v.incomeChf)}">${chf(v.incomeChf)}</span></small></div>
     </section>
     <section class="card">
-      <div class="row-between"><h2>${multi ? esc(viewLabel(view)) : 'Depot'}</h2><div class="btns"><button class="btn small primary" data-trade="" data-depot="${esc(defaultDepot || '')}">Trade erfassen</button><button class="btn small" id="addpos">Position erfassen</button><button class="btn small" data-adddiv>Dividende erfassen</button></div></div>
+      <div class="row-between"><h2>${multi ? esc(viewLabel(view)) : 'Depot'}</h2><div class="btns"><button class="btn small primary" data-trade="" data-depot="${esc(defaultDepot || '')}">Trade erfassen</button><button class="btn small" id="addpos">Position erfassen</button><button class="btn small" data-adddiv>Ertrag erfassen</button></div></div>
       <div class="poslist">${rows
         .map(
           (r) => `<button type="button" class="posrow" data-pos="${esc(posKey(r))}">
             <span><strong>${esc(shortName(r))}</strong>${dot(r)}${r.incomplete.length ? ' <span class="chip warn">unvollständig</span>' : ''}<br><small class="muted">${inView.length > 1 ? `${esc(depotName(r.depotId))} · ` : ''}${pct(r.weightPct, false)} Anteil</small></span>
-            <span class="r">${chf(r.valueChf)}<br><small class="${cls(r.pnlPct)}">${pct(r.pnlPct)}</small></span>
+            <span class="r">${chf(r.valueChf)}<br><small class="${cls(r.returnPct)}">${pct(r.returnPct)}</small></span>
           </button>`,
         )
         .join('')}</div>
       <div class="tablewrap wideonly"><table class="grid">
-        <thead><tr><th>Titel</th>${multi ? '<th>Depot</th>' : ''}<th class="r">Anzahl</th><th class="r">Kurs</th><th class="r" title="Startkurs (Neustart) oder Einstand, je nach Depot-Einstellung">Basis</th><th class="r">Wert CHF</th><th class="r">G/V %</th><th class="r">G/V CHF</th><th class="r">Gewicht</th><th>Status</th></tr></thead>
+        <thead><tr><th>Titel</th>${multi ? '<th>Depot</th>' : ''}<th class="r">Anzahl</th><th class="r">Kurs</th><th class="r" title="Startkurs (Neustart) oder Einstand, je nach Depot-Einstellung">Basis</th><th class="r">Wert CHF</th><th class="r" title="Kurs plus erhaltene Zahlungen">Ertrag %</th><th class="r" title="Kurs plus erhaltene Zahlungen">Ertrag CHF</th><th class="r">Gewicht</th><th>Status</th></tr></thead>
         <tbody>${rows
           .map(
             (r) => `<tr data-pos="${esc(posKey(r))}" class="click">
@@ -703,8 +714,8 @@ function positionsSection() {
               <td class="r">${num(r.price)} <small class="muted">${esc(r.currency)}</small></td>
               <td class="r">${r.basisPrice != null ? `${num(r.basisPrice)}<br><small class="muted">${r.basisKind === 'cost' ? 'Einstand' : `Start ${r.basisSince ? date(r.basisSince) : ''}`}</small>` : '<small class="muted">folgt</small>'}</td>
               <td class="r">${chf(r.valueChf)}</td>
-              <td class="r ${cls(r.pnlPct)}">${pct(r.pnlPct)}</td>
-              <td class="r ${cls(r.pnlChf)}">${chf(r.pnlChf)}</td>
+              <td class="r ${cls(r.returnPct)}">${pct(r.returnPct)}</td>
+              <td class="r ${cls(r.returnChf)}">${chf(r.returnChf)}</td>
               <td class="r">${pct(r.weightPct, false)}</td>
               <td>${statusChip(signalsFor(r.symbol, r.depotId))}</td>
             </tr>`,
@@ -712,7 +723,7 @@ function positionsSection() {
           .join('')}</tbody>
       </table></div>
       ${multi ? '<p class="muted small">Gewicht: Anteil an dieser Ansicht. Regeln wie «Maximales Gewicht» rechnen mit dem Anteil am eigenen Depot.</p>' : ''}
-      <p class="muted small">Kurse: Tagesschluss ${d.prices.asOf ? `vom Prüflauf ${dateTime(d.prices.asOf)}` : '(noch keine)'}. G/V gegenüber der Basis: Startkurs am Stichtag (Neustart) oder Einstand, je nach Einstellung des Depots; CHF inklusive Währungseffekt. ${v.missing.length ? `Ohne Kurs: ${esc(v.missing.join(', '))}.` : ''}</p>
+      <p class="muted small">Kurse: Tagesschluss ${d.prices.asOf ? `vom Prüflauf ${dateTime(d.prices.asOf)}` : '(noch keine)'}. Ertrag = Kursveränderung plus erhaltene Dividenden, Coupons und Zinsen, gegenüber der Basis: Startkurs am Stichtag (Neustart) oder Einstand, je nach Einstellung des Depots; CHF inklusive Währungseffekt. ${v.missing.length ? `Ohne Kurs: ${esc(v.missing.join(', '))}.` : ''}</p>
       ${v.incomplete.length ? `<p class="note warn small">Unvollständig erfasst: ${esc(v.incomplete.join(', '))}. Ohne Anzahl fehlt der Wert dieser Positionen in Summen und Regeln. Zum Ergänzen die Zeile antippen und «Korrigieren» wählen.</p>` : ''}
       ${(d.prices.problems || []).length ? `<details><summary>Hinweise vom Prüflauf (${d.prices.problems.length})</summary><ul>${d.prices.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></details>` : ''}
     </section>`;
@@ -720,7 +731,7 @@ function positionsSection() {
 
 function openPosition(key) {
   const d = store.data;
-  const v = valuate(d.depot.positions, d.prices.quotes, d.prices.fx, d.depot.depots);
+  const v = withIncome(valuate(d.depot.positions, d.prices.quotes, d.prices.fx, d.depot.depots), d.journal, d.depot.depots);
   const r = v.rows.find((x) => posKey(x) === key);
   if (!r) return;
   const symbol = r.symbol;
@@ -741,7 +752,10 @@ function openPosition(key) {
       <dt>Einstand</dt><dd>${r.costPrice > 0 ? `${num(r.costPrice)} ${esc(r.currency)} · total CHF ${chf(r.costChf, 2)}` : r.costPrice === 0 ? '0 (Abspaltung)' : '<span class="muted">unbekannt</span>'}</dd>
       <dt>Basis für G/V und Regeln</dt><dd>${r.basisKind ? BASIS_LABEL[r.basisKind] : '–'}${depotBasis(r.depotId) === 'cost' && r.basisKind === 'start' ? ' <small class="muted">(Einstand unbekannt, darum Startkurs)</small>' : ''}</dd>
       <dt>Wert</dt><dd>CHF ${chf(r.valueChf, 2)} (${pct(own?.weightPct, false)} des Depots${multiDepot() ? `, ${pct(r.weightPct, false)} von allen` : ''})</dd>
-      <dt>G/V</dt><dd class="${cls(r.pnlChf)}">${pct(r.pnlPct)} in ${esc(r.currency)} · CHF ${chf(r.pnlChf, 2)} (${pct(r.pnlPctChf)})</dd>
+      <dt>Gesamtertrag</dt><dd class="${cls(r.returnChf)}"><strong>CHF ${chf(r.returnChf, 2)}</strong> (${pct(r.returnPct)})</dd>
+      <dt>davon Zahlungen</dt><dd>CHF ${chf(r.incomeChf, 2)}${posDiv.count ? ` <small class="muted">(${todayIso().slice(0, 4)}: CHF ${chf(posDiv.yearChf, 2)}, insgesamt ${posDiv.count} ${posDiv.count === 1 ? 'Gutschrift' : 'Gutschriften'})</small>` : ''}</dd>
+      <dt>davon Kurs</dt><dd class="${cls(r.pnlChf)}">${pct(r.pnlPct)} in ${esc(r.currency)} · CHF ${chf(r.pnlChf, 2)} (${pct(r.pnlPctChf)})</dd>
+      ${incomeFacts(r)}
       <dt>50-/200-Tage-Linie</dt><dd>${num(q?.sma50)} / ${num(q?.sma200)}</dd>
       <dt>52-Wochen-Hoch</dt><dd>${num(q?.high52w)}</dd>
       ${q?.divYield != null ? `<dt>Dividendenrendite</dt><dd>${pct(q.divYield * 100, false)} <small class="muted">(Jahresdividende ${num(q.divAnnual)}${q.divSpecialExcluded ? ' ohne Sonderdividende' : ''}${q.divYieldAvg5y ? `, Ø 5 Jahre ${pct(q.divYieldAvg5y * 100, false)}` : ''})</small></dd>` : ''}
@@ -749,11 +763,10 @@ function openPosition(key) {
       <dt>Kursquelle</dt><dd><code>${esc(r.yahoo)}</code></dd>
       <dt>Depot</dt><dd>${esc(dp?.name || '–')}${dp?.bank ? ` · ${esc(dp.bank)}` : ''}${dp?.purpose ? ` · ${esc(dp.purpose)}` : ''}</dd>
       <dt>Gekauft ab</dt><dd>${r.openedAt ? date(r.openedAt) : '–'}</dd>
-      ${posDiv.count ? `<dt>Dividenden</dt><dd>CHF ${chf(posDiv.yearChf, 2)} in ${todayIso().slice(0, 4)} · total CHF ${chf(posDiv.totalChf, 2)} <small class="muted">(${posDiv.count} Gutschriften)</small></dd>` : ''}
       ${r.note ? `<dt>Notiz</dt><dd>${esc(r.note)}</dd>` : ''}
       ${r.thesis ? `<dt>These</dt><dd>${esc(r.thesis)}${r.thesisCheckedAt ? `<br><small class="muted">letzter Thesen-Check ${date(r.thesisCheckedAt)}</small>` : ''}</dd>` : ''}
     </dl>
-    <p><button class="btn primary" data-act="trade">Trade erfassen</button> <button class="btn" data-act="div">Dividende erfassen</button> <button class="btn" data-act="fix">Korrigieren</button></p>
+    <p><button class="btn primary" data-act="trade">Trade erfassen</button> <button class="btn" data-act="div">Ertrag erfassen</button> ${isProduct(r) ? '<button class="btn" data-act="coupon">Coupon und Termine</button> ' : ''}<button class="btn" data-act="fix">Korrigieren</button></p>
     <p><button class="btn" data-act="thesis">These</button> <button class="btn" data-act="tcheck">Thesen-Check mit Claude</button> <button class="btn" data-act="tdone">Thesen-Check abschliessen</button></p>`);
   dlg.querySelector('[data-act=thesis]').onclick = () => {
     dlg.close();
@@ -776,6 +789,12 @@ function openPosition(key) {
     dlg.close();
     openDividendForm(r.depotId, symbol);
   };
+  const cp = dlg.querySelector('[data-act=coupon]');
+  if (cp)
+    cp.onclick = () => {
+      dlg.close();
+      openProduct(key);
+    };
   dlg.querySelector('[data-act=fix]').onclick = () => {
     dlg.close();
     openCorrection(key);
@@ -895,12 +914,13 @@ function openCorrection(key, depotId = null, { preset = null, source = null, onS
         <label>Kürzel<input name="symbol" required value="${esc(v.symbol || '')}" ${p ? 'readonly' : ''}></label>
         <label>Kürzel bei Yahoo Finance<input name="yahoo" value="${esc(v.yahoo || '')}" placeholder="leer = wie Kürzel, z.B. BHP.AX"></label>
         <label>Name<input name="name" value="${esc(v.name || '')}"></label>
-        <label>Typ<select name="type">${['Aktie', 'ETF', 'Fonds', 'Andere'].map((t) => `<option ${v.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Typ<select name="type">${['Aktie', 'ETF', 'Fonds', 'Strukturiertes Produkt', 'Andere'].map((t) => `<option ${v.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label>Währung<select name="currency">${currencies.map((c) => `<option ${v.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
         <label>Depot${depotSelect('depotId', v.depotId || depotId || depots()[0].id)}</label>
         <label>Anzahl<input name="shares" type="number" step="any" min="0" value="${v.shares ?? ''}"></label>
         <label>Startkurs (Originalwährung)<input name="startPrice" type="number" step="any" min="0" value="${v.startPrice ?? ''}" placeholder="leer = letzter Schlusskurs"></label>
         <label>Stichtag<input name="startDate" type="date" value="${esc(v.startDate || '')}"></label>
+        <label title="Abzug bei der Gutschrift einer Dividende in Prozent, z.B. 35 für Schweizer Aktien">Steuerabzug Dividende %<input name="withholdingPct" type="number" step="any" min="0" max="100" value="${v.withholdingPct ?? ''}" placeholder="leer = üblicher Satz${v.symbol ? ` (${num(dividendTax({ ...v, withholdingPct: null }).pct)})` : ''}"></label>
       </div>
       <p><button type="button" class="btn small" data-act="restart">Neustart ab heute</button> <small class="muted">setzt Startkurs und Stichtag auf den letzten Schlusskurs${q0?.date ? ` (${date(q0.date)}: ${num(q0.close)} ${esc(v.currency || '')})` : ''}; Regeln und G/V zählen dann ab hier.</small></p>
       <details ${v.costPrice != null || v.openedAt ? 'open' : ''}><summary>Einstand und Kaufdatum (freiwillig, falls bekannt)</summary>
@@ -935,7 +955,7 @@ function openCorrection(key, depotId = null, { preset = null, source = null, onS
     const startChanged = !p || startPrice !== (p.startPrice ?? null) || startDate !== (p.startDate ?? null) || shares !== (p.shares ?? null) || form.dataset.restart;
     const startFx = startPrice == null ? null : form.dataset.restart || !p?.startFx || startPrice !== p.startPrice ? rate : p.startFx;
     const start = startPrice == null ? { startPrice: null, startDate: null, startFx: null, startChf: null } : { startPrice, startDate, startFx, startChf: startChanged ? (shares != null && startFx ? Math.round(shares * startPrice * startFx * 100) / 100 : null) : p.startChf ?? null };
-    const after = { symbol: sym, depotId: f.depotId, yahoo: f.yahoo.trim() || sym, name: f.name, type: f.type, currency: f.currency, shares, costPrice, costChf, openedAt: f.openedAt || null, ...start, ...(p?.specialDividends ? { specialDividends: p.specialDividends } : {}), note: f.note };
+    const after = { symbol: sym, depotId: f.depotId, yahoo: f.yahoo.trim() || sym, name: f.name, type: f.type, currency: f.currency, shares, costPrice, costChf, openedAt: f.openedAt || null, withholdingPct: numOrNull(f.withholdingPct), ...start, ...(p?.specialDividends ? { specialDividends: p.specialDividends } : {}), note: f.note };
     const reason = f.reason.trim() || (p ? 'Korrektur ohne Angabe' : 'Ersterfassung');
     busy(form.querySelector('.primary'), () => saveCorrection(p ? key : null, after, reason)).then(() => {
       dlg.close();
@@ -994,7 +1014,7 @@ function openTradeForm(symbol, depotId = null) {
         <label>Kürzel bei Yahoo Finance<input name="newYahoo" placeholder="z.B. MSFT oder BHP.AX"></label>
         <label>Name<input name="newName"></label>
         <label>Währung<select name="newCurrency">${['USD', 'AUD', 'CAD', 'GBP', 'EUR', 'CHF'].map((c) => `<option>${c}</option>`).join('')}</select></label>
-        <label>Typ<select name="newType"><option>Aktie</option><option>ETF</option><option>Fonds</option><option>Andere</option></select></label>
+        <label>Typ<select name="newType"><option>Aktie</option><option>ETF</option><option>Fonds</option><option>Strukturiertes Produkt</option><option>Andere</option></select></label>
       </div>
       <div class="grid2">
         <label>Datum<input name="date" type="date" value="${todayIso()}"></label>
@@ -1175,7 +1195,80 @@ function openTradeForm(symbol, depotId = null) {
   };
 }
 
-// ---------- Dividende ----------
+// ---------- Erträge: Dividenden, Coupons, Zinsen, VST ----------
+
+const isProduct = (p) => !!p.product || !['Aktie', 'ETF', 'Fonds'].includes(p.type);
+
+/** Erwartete Zahlungen laut letztem Prüflauf, ohne inzwischen gebuchte. */
+function expectedIncome(depotIds = null) {
+  const d = store.data;
+  const done = new Set(d.journal.entries.map((e) => e.id));
+  // Von Hand erfasste Zahlungen decken eine erwartete ab, bis der nächste Prüflauf die Liste erneuert.
+  const byHand = (x) => d.journal.entries.some((e) => e.kind === 'dividend' && !e.exDate && (e.type || 'dividend') === x.type && e.symbol === x.symbol && e.depotId === x.depotId && (e.at || '') > (d.prices.asOf || '') && e.date >= x.exDate);
+  return (d.prices.expected || []).filter((x) => !done.has(x.id) && (!depotIds || depotIds.includes(x.depotId)) && !byHand(x));
+}
+
+/** Hinweis auf fällige Zahlungen, die der Nutzer bestätigen muss. */
+function incomeAsk(view = getView()) {
+  const due = expectedIncome(viewDepots_(view).map((x) => x.id)).filter((x) => x.due);
+  if (!due.length) return '';
+  return `<section class="card"><h2>Zahlung bestätigen</h2>${due
+    .map((x) => `<p class="row-between"><span><strong>${esc(x.symbol)}</strong> ${INCOME_TYPES[x.type]} vom ${date(x.payDate)}, erwartet CHF ${chf(x.netChf, 2)}${multiDepot() ? ` <span class="chip">${esc(depotName(x.depotId))}</span>` : ''}</span><button class="btn small primary" data-confirm="${esc(x.id)}">Prüfen</button></p>`)
+    .join('')}</section>`;
+}
+
+/** Liste der kommenden Zahlungen auf der Seite «Freies Geld». */
+function expectedSection(depotIds) {
+  const rows = expectedIncome(depotIds).filter((x) => !x.due);
+  if (!rows.length) return '';
+  return `<section class="card"><h2>Erwartete Zahlungen</h2>
+    <div class="tablewrap"><table class="grid"><thead><tr><th>Etwa am</th><th>Titel</th><th>Art</th><th class="r">Netto CHF</th></tr></thead><tbody>
+    ${rows.map((x) => `<tr><td>${date(x.payDate)}</td><td><strong>${esc(x.symbol)}</strong>${multiDepot() ? ` <small class="muted">${esc(depotName(x.depotId))}</small>` : ''}</td><td>${INCOME_TYPES[x.type]}${x.confirm ? ' <small class="muted">(bedingt)</small>' : ''}</td><td class="r">${chf(x.netChf, 2)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="muted small">Geschätzt. Diese Beträge zählen erst zum freien Geld und zum Ertrag, wenn sie gebucht sind.</p></section>`;
+}
+
+/** Erträge des Jahres pro Titel. */
+function incomeByTitle(depotIds, year) {
+  const m = new Map();
+  for (const e of store.data.journal.entries) {
+    if (e.kind !== 'dividend' || e.cancelled || !depotIds.includes(e.depotId) || !e.date?.startsWith(year) || typeof e.netChf !== 'number') continue;
+    const k = e.symbol || 'ohne Titel';
+    m.set(k, (m.get(k) || 0) + e.netChf);
+  }
+  if (!m.size) return '';
+  return `<details><summary>Pro Titel</summary><dl class="facts">${[...m].sort((a, b) => b[1] - a[1]).map(([k, x]) => `<dt>${esc(k)}</dt><dd>CHF ${chf(x, 2)}</dd>`).join('')}</dl></details>`;
+}
+
+/** Zeilen im Positionsfenster: Coupon, Verfall, nächste Zahlung. */
+function incomeFacts(r) {
+  const out = [];
+  if (r.product) {
+    const pr = r.product;
+    out.push(`<dt>Coupon</dt><dd>${num(pr.couponPct)} % pro Jahr${pr.conditional ? ', bedingt' : ''}${pr.maturity ? ` · Verfall ${date(pr.maturity)}` : ''}</dd>`);
+    const n = nextCoupon(r, todayIso());
+    if (n) out.push(`<dt>Nächster Coupon</dt><dd>${date(n.date)}: ${num(n.net)} ${esc(n.currency)} netto <small class="muted">(noch nicht im Ertrag)</small></dd>`);
+  } else {
+    const x = expectedIncome([r.depotId]).find((e) => e.symbol === r.symbol);
+    if (x) out.push(`<dt>Erwartete Dividende</dt><dd>etwa ${date(x.payDate)}: CHF ${chf(x.netChf, 2)} netto <small class="muted">(noch nicht im Ertrag)</small></dd>`);
+  }
+  return out.join('');
+}
+
+/** Gemeinsame Felder für Betrag, Steuer, Datum und Notiz. */
+const incomeFields = (v) => `
+      <div class="grid2">
+        <label>Gutgeschrieben CHF (netto) *<input name="netChf" type="number" step="any" min="0" required value="${v.netChf ?? ''}" placeholder="Betrag laut Bankbeleg"></label>
+        <label>Abgezogene Steuer CHF<input name="withholdingChf" type="number" step="any" min="0" value="${v.withholdingChf ?? ''}" placeholder="optional"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="vst" ${v.vst ? 'checked' : ''}> Der Abzug ist Schweizer Verrechnungssteuer (kommt später zurück)</label>
+      <label>Datum<input name="date" type="date" value="${esc(v.date || todayIso())}"></label>
+      <label>Notiz<input name="note" value="${esc(v.note || '')}" placeholder="optional, z.B. Schlussdividende 2026"></label>`;
+
+const incomeValues = (form) => {
+  const f = formData(form);
+  return { netChf: Number(f.netChf), withholdingChf: f.withholdingChf === '' ? null : Number(f.withholdingChf), vst: form.elements.vst.checked, date: f.date || todayIso(), note: f.note || '' };
+};
 
 function openDividendForm(depotId = null, symbol = null) {
   const d = store.data;
@@ -1188,61 +1281,243 @@ function openDividendForm(depotId = null, symbol = null) {
       .sort()
       .map((x) => `<option ${x === symbol ? 'selected' : ''}>${esc(x)}</option>`)
       .join('');
+  const pos0 = d.depot.positions.find((p) => p.depotId === dId0 && p.symbol === symbol);
   const dlg = modal(`
-    <h2>Dividende erfassen</h2>
+    <h2>Ertrag erfassen</h2>
     <form class="form">
+      <label>Art<select name="type">${Object.entries(INCOME_TYPES).map(([k, l]) => `<option value="${k}" ${k === 'coupon' && pos0?.product ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="grid2">
         <label>Depot<select name="depotId">${d.depot.depots.map((x) => `<option value="${esc(x.id)}" ${x.id === dId0 ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
         <label>Titel<select name="symbol">${symOptions(dId0)}</select></label>
       </div>
-      <div class="grid2">
-        <label>Gutgeschrieben CHF (netto) *<input name="netChf" type="number" step="any" min="0" required placeholder="Betrag laut Bankbeleg"></label>
-        <label>Quellensteuer CHF<input name="withholdingChf" type="number" step="any" min="0" placeholder="optional"></label>
-      </div>
-      <label>Datum<input name="date" type="date" value="${todayIso()}"></label>
-      <label>Notiz<input name="note" placeholder="optional, z.B. Schlussdividende 2026"></label>
+      ${incomeFields({ vst: pos0 ? dividendTax(pos0).vst && !pos0.product : false })}
+      <label class="check"><input type="checkbox" name="toCash" checked> Zum freien Geld zählen (aus = frühere Zahlung nur nachtragen)</label>
+      <p class="note warn small dvdup" hidden></p>
       <p class="muted small dvhint"></p>
       <p><button class="btn primary">Speichern</button></p>
     </form>`);
   const form = dlg.querySelector('form');
+  const el = form.elements;
   const hint = () => {
-    const dp = d.depot.depots.find((x) => x.id === form.elements.depotId.value);
-    form.querySelector('.dvhint').textContent =
-      dp?.cashChf != null
-        ? `Der Betrag zählt zum Barbestand (heute CHF ${chf(dp.cashChf)}) und zu den Dividenden zum Reinvestieren (heute CHF ${chf(dp.dividendPoolChf || 0)}).`
-        : `Für dieses Depot ist kein Barbestand erfasst. Der Betrag zählt zu den Dividenden zum Reinvestieren (heute CHF ${chf(dp?.dividendPoolChf || 0)}).`;
+    const dp = d.depot.depots.find((x) => x.id === el.depotId.value);
+    form.querySelector('.dvhint').textContent = !el.toCash.checked
+      ? 'Der Betrag erscheint nur bei den Erträgen. Barbestand und Erträge zum Reinvestieren bleiben gleich.'
+      : dp?.cashChf != null
+        ? `Der Betrag zählt zum Barbestand (heute CHF ${chf(dp.cashChf)}) und zu den Erträgen zum Reinvestieren (heute CHF ${chf(dp.dividendPoolChf || 0)}).`
+        : `Für dieses Depot ist kein Barbestand erfasst. Der Betrag zählt zu den Erträgen zum Reinvestieren (heute CHF ${chf(dp?.dividendPoolChf || 0)}).`;
+    const from = new Date(Date.parse(el.date.value || todayIso()) - 45 * 86400000).toISOString().slice(0, 10);
+    const dup = el.symbol.value && d.journal.entries.find((e) => e.kind === 'dividend' && e.auto && !e.cancelled && (e.type || 'dividend') === el.type.value && e.symbol === el.symbol.value && e.depotId === el.depotId.value && e.date >= from);
+    const box = form.querySelector('.dvdup');
+    box.hidden = !dup;
+    if (dup) box.textContent = `Am ${date(dup.date)} hat die App für ${dup.symbol} schon CHF ${chf(dup.netChf, 2)} gebucht. Ist das dieselbe Zahlung, ändere sie im Journal, statt sie nochmals zu erfassen.`;
   };
-  form.elements.depotId.onchange = () => {
-    form.elements.symbol.innerHTML = symOptions(form.elements.depotId.value);
+  form.onchange = (e) => {
+    if (e.target === el.depotId) el.symbol.innerHTML = symOptions(el.depotId.value);
+    if (e.target === el.symbol || e.target === el.type || e.target === el.depotId) {
+      const p = d.depot.positions.find((x) => x.depotId === el.depotId.value && x.symbol === el.symbol.value);
+      el.vst.checked = el.type.value === 'dividend' && !!p && dividendTax(p).vst;
+    }
     hint();
   };
   hint();
   form.onsubmit = (e) => {
     e.preventDefault();
     const f = formData(form);
-    const net = Number(f.netChf);
-    if (!(net > 0)) return toast('Bitte den gutgeschriebenen Betrag in CHF angeben.', 'err');
+    const v = incomeValues(form);
+    const toCash = el.toCash.checked;
+    if (!(v.netChf > 0)) return toast('Bitte den gutgeschriebenen Betrag in CHF angeben.', 'err');
     busy(form.querySelector('.primary'), () =>
       store.mutate((data) => {
-        const { depot, cashAfter, poolAfter } = applyDividend(data.depot, { depotId: f.depotId, netChf: net });
+        const { depot, cashAfter, poolAfter } = applyDividend(data.depot, { depotId: f.depotId, netChf: v.netChf, toCash });
         data.depot = { ...depot, updatedAt: new Date().toISOString() };
+        const { vst, ...rest } = v;
         data.journal.entries.push({
           id: newId('v'),
           kind: 'dividend',
-          date: f.date || todayIso(),
+          type: f.type,
           at: new Date().toISOString(),
           depotId: f.depotId,
           symbol: f.symbol || null,
-          netChf: Math.round(net * 100) / 100,
-          withholdingChf: f.withholdingChf === '' ? null : Number(f.withholdingChf),
-          note: f.note || '',
-          ...(cashAfter != null ? { cashAfterChf: cashAfter } : {}),
+          ...rest,
+          netChf: Math.round(v.netChf * 100) / 100,
+          ...(vst && f.type !== 'vst_refund' ? { vst: true } : {}),
+          ...(toCash ? {} : { toCash: false }),
+          ...(toCash && cashAfter != null ? { cashAfterChf: cashAfter } : {}),
           poolAfterChf: poolAfter,
         });
-      }, `Dividende ${f.symbol || ''} CHF ${net}`.replace('  ', ' ')),
+      }, `${INCOME_TYPES[f.type]} ${f.symbol || ''} CHF ${v.netChf}`.replace('  ', ' ')),
     ).then(() => {
       dlg.close();
-      toast('Dividende gespeichert', 'ok');
+      toast(`${INCOME_TYPES[f.type]} gespeichert`, 'ok');
+      render();
+    }, () => {});
+  };
+}
+
+/** Gebuchten Ertrag mit dem Bankbeleg abgleichen, ändern oder stornieren. */
+function openIncomeEdit(id) {
+  const e0 = store.data.journal.entries.find((x) => x.id === id);
+  if (!e0) return;
+  const dlg = modal(`
+    <h2>${INCOME_TYPES[e0.type || 'dividend']} ${esc(e0.symbol || '')}</h2>
+    <p class="muted small">${esc(depotName(e0.depotId))}${e0.exDate && e0.gross ? ` · ${num(e0.shares, 0)} Stück, brutto ${num(e0.gross)} ${esc(e0.currency)}, ${e0.type === 'coupon' ? 'Termin' : 'Ex-Datum'} ${date(e0.exDate)}` : ''}</p>
+    ${e0.estimated ? '<p class="note">Vom Prüflauf gerechnet. Stimmt der Betrag mit dem Bankbeleg überein, einfach speichern.</p>' : ''}
+    <form class="form">${incomeFields(e0)}
+      <p class="row-between"><button type="button" class="btn danger" data-act="cancel">Stornieren</button><button class="btn primary">Speichern</button></p>
+    </form>`);
+  const form = dlg.querySelector('form');
+  const save = (btn, change, msg) =>
+    busy(btn, () =>
+      store.mutate((data) => {
+        const i = data.journal.entries.findIndex((x) => x.id === id);
+        if (i < 0) throw new Error('Der Eintrag wurde inzwischen entfernt. Bitte neu laden.');
+        const r = correctIncome(data.depot, data.journal.entries[i], change);
+        data.depot = { ...r.depot, updatedAt: new Date().toISOString() };
+        data.journal.entries[i] = r.entry;
+      }, `${INCOME_TYPES[e0.type || 'dividend']} ${e0.symbol || ''} ${msg}`),
+    ).then(() => {
+      dlg.close();
+      toast('Gespeichert', 'ok');
+      render();
+    }, () => {});
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const v = incomeValues(form);
+    if (!(v.netChf > 0)) return toast('Bitte den gutgeschriebenen Betrag in CHF angeben.', 'err');
+    save(form.querySelector('.primary'), v, 'geprüft');
+  };
+  const c = dlg.querySelector('[data-act=cancel]');
+  c.onclick = () => {
+    if (!confirm('Diese Zahlung stornieren? Der Betrag wird vom freien Geld wieder abgezogen, und die App bucht sie nicht erneut.')) return;
+    save(c, { cancelled: true }, 'storniert');
+  };
+}
+
+/** Fällige Zahlung bestätigen, die der Prüflauf nicht selbst bucht (z.B. bedingter Coupon). */
+function openExpected(id) {
+  const x = expectedIncome().find((e) => e.id === id);
+  if (!x) return;
+  const dlg = modal(`
+    <h2>${INCOME_TYPES[x.type]} ${esc(x.symbol)}</h2>
+    <p class="muted small">${esc(depotName(x.depotId))} · ${num(x.shares, 0)} Stück, brutto ${num(x.gross)} ${esc(x.currency)}</p>
+    ${x.confirm ? '<p class="note">Dieser Coupon hängt von einer Bedingung ab. Buche ihn nur, wenn er auf dem Bankbeleg steht.</p>' : ''}
+    <form class="form">${incomeFields({ ...x, date: x.payDate })}
+      <p class="row-between"><button type="button" class="btn" data-act="skip">Nicht bezahlt</button><button class="btn primary">Buchen</button></p>
+    </form>`);
+  const form = dlg.querySelector('form');
+  const save = (btn, fn, msg) =>
+    busy(btn, () =>
+      store.mutate((data) => {
+        if (data.journal.entries.some((e) => e.id === x.id)) throw new Error('Diese Zahlung ist inzwischen gebucht. Bitte neu laden.');
+        fn(data);
+      }, `${INCOME_TYPES[x.type]} ${x.symbol} ${msg}`),
+    ).then(() => {
+      dlg.close();
+      toast('Gespeichert', 'ok');
+      render();
+    }, () => {});
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const { vst, ...v } = incomeValues(form);
+    if (!(v.netChf > 0)) return toast('Bitte den gutgeschriebenen Betrag in CHF angeben.', 'err');
+    save(form.querySelector('.primary'), (data) => {
+      const r = bookExpected(data.depot, { ...x, vst }, new Date().toISOString(), v);
+      data.depot = { ...r.depot, updatedAt: new Date().toISOString() };
+      data.journal.entries.push(r.entry);
+    }, 'gebucht');
+  };
+  const skip = dlg.querySelector('[data-act=skip]');
+  skip.onclick = () => save(skip, (data) => data.journal.entries.push(skippedEntry(x)), 'nicht bezahlt');
+}
+
+/** Coupon, Zahltermine und Verfall eines strukturierten Produkts (Angaben aus dem Factsheet). */
+function openProduct(key) {
+  const p = findPos(key);
+  if (!p) return;
+  const pr = p.product || {};
+  const lines = couponsOf(p).map((c) => `${date(c.date)}  ${c.pct}`).join('\n');
+  const dlg = modal(`
+    <h2>Coupon und Termine: ${esc(p.symbol)}</h2>
+    <p class="muted small">Alle Angaben stehen im Factsheet oder Termsheet. An jedem Termin bucht die App den Coupon ins freie Geld.</p>
+    <form class="form">
+      <div class="grid2">
+        <label>ISIN<input name="isin" value="${esc(pr.isin || '')}"></label>
+        <label>Nominal pro Stück (${esc(p.currency)})<input name="nominal" type="number" step="any" min="0" required value="${pr.nominal ?? 100}"></label>
+        <label>Coupon % pro Jahr *<input name="couponPct" type="number" step="any" min="0" required value="${pr.couponPct ?? ''}"></label>
+        <label>davon Zinsteil % pro Jahr<input name="interestPct" type="number" step="any" min="0" value="${pr.interestPct ?? ''}" placeholder="laut Factsheet"></label>
+        <label>VST auf dem Zinsteil %<input name="vstPct" type="number" step="any" min="0" max="100" value="${pr.vstPct ?? 0}"></label>
+        <label>Verfall<input name="maturity" type="date" value="${esc(pr.maturity || '')}"></label>
+      </div>
+      <label>Zahltermine, einer pro Zeile: Datum und Prozent des Nominals<textarea name="coupons" rows="6" required placeholder="27.07.2027  3.8">${esc(lines)}</textarea></label>
+      <label class="check"><input type="checkbox" name="conditional" ${pr.conditional ? 'checked' : ''}> Coupon ist an eine Bedingung geknüpft (vor jeder Buchung nachfragen)</label>
+      <label class="check"><input type="checkbox" name="backfill" ${pr.backfill ? 'checked' : ''}> Frühere Coupons seit dem Kauf nachtragen, ohne das freie Geld zu erhöhen</label>
+      <p class="muted small prhint"></p>
+      <p><button class="btn primary">Speichern</button></p>
+    </form>`, { wide: true });
+  const form = dlg.querySelector('form');
+  const el = form.elements;
+  const read = () => {
+    const coupons = [];
+    for (const line of el.coupons.value.split('\n').map((x) => x.trim()).filter(Boolean)) {
+      const m = line.match(/^(?:(\d{1,2})\.(\d{1,2})\.(\d{4})|(\d{4})-(\d{2})-(\d{2}))[\s;:,]+(\d+(?:[.,]\d+)?)\s*%?$/);
+      const iso = m && (m[3] ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : `${m[4]}-${m[5]}-${m[6]}`);
+      const t = iso ? new Date(`${iso}T00:00:00Z`) : null;
+      if (!t || Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== iso) throw new Error(`Diese Zeile verstehe ich nicht: «${line}». Beispiel: 27.07.2027  3.8`);
+      coupons.push({ date: iso, pct: Number(m[7].replace(',', '.')) });
+    }
+    if (!coupons.length) throw new Error('Bitte mindestens einen Zahltermin angeben.');
+    const n = (x) => (x === '' ? null : Number(x));
+    return {
+      ...pr,
+      isin: el.isin.value.trim() || null,
+      nominal: n(el.nominal.value) || 100,
+      couponPct: n(el.couponPct.value),
+      interestPct: n(el.interestPct.value),
+      vstPct: n(el.vstPct.value) || 0,
+      maturity: el.maturity.value || null,
+      conditional: el.conditional.checked,
+      backfill: el.backfill.checked,
+      coupons: coupons.sort((a, b) => a.date.localeCompare(b.date)),
+      autoFrom: pr.autoFrom || todayIso(),
+    };
+  };
+  const hint = () => {
+    let t = '';
+    try {
+      const n = nextCoupon({ ...p, product: read() }, todayIso());
+      t = n ? `Nächster Coupon: ${date(n.date)}, ${num(n.gross)} ${p.currency} brutto, ${num(n.net)} ${p.currency} netto.` : 'Kein künftiger Termin.';
+    } catch (e) {
+      t = el.coupons.value.trim() ? e.message : '';
+    }
+    if (el.backfill.checked && !p.openedAt) t += ' Zum Nachtragen fehlt das Kaufdatum. Ergänze es zuerst unter «Korrigieren».';
+    form.querySelector('.prhint').textContent = t;
+  };
+  form.oninput = hint;
+  hint();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    let product;
+    try {
+      product = read();
+    } catch (err) {
+      return toast(err.message, 'err');
+    }
+    busy(form.querySelector('.primary'), () =>
+      store.mutate((data) => {
+        const i = data.depot.positions.findIndex((x) => posKey(x) === key);
+        if (i < 0) throw new Error('Die Position wurde inzwischen geändert. Bitte neu laden.');
+        const before = data.depot.positions[i];
+        data.depot.positions[i] = { ...before, type: 'Strukturiertes Produkt', product };
+        data.journal.entries.push({ id: newId('j'), kind: 'correction', date: todayIso(), at: new Date().toISOString(), symbol: p.symbol, depotId: p.depotId, reason: 'Coupon und Termine', before, after: data.depot.positions[i] });
+        // Frühere Coupons gleich nachtragen, nicht erst mit dem nächsten Prüflauf
+        const r = bookIncome({ depot: data.depot, journal: data.journal, fx: data.prices.fx, today: todayIso() });
+        data.depot = { ...r.depot, updatedAt: new Date().toISOString() };
+        data.journal.entries.push(...r.entries);
+        return r.entries.length;
+      }, `Coupon und Termine ${p.symbol}`),
+    ).then((n) => {
+      dlg.close();
+      toast(n ? `Gespeichert, ${n} ${n === 1 ? 'Coupon' : 'Coupons'} nachgetragen` : 'Gespeichert', 'ok');
       render();
     }, () => {});
   };
@@ -1259,11 +1534,12 @@ function viewDepots() {
       <h2>${title}</h2>
       ${help ? `<p class="muted small">${help}</p>` : ''}
       <div class="tablewrap"><table class="grid">
-        <thead><tr><th>${by === 'depot' ? 'Depot' : by === 'bank' ? 'Bank' : 'Zweck / Strategie'}</th>${by === 'depot' ? '<th>Bank</th><th>Zweck</th><th title="Bezug für G/V und Regeln">Basis</th>' : '<th class="r">Depots</th>'}<th class="r">Titel</th><th class="r" title="Barbestand bzw. freier Investitionsbetrag">Bar CHF</th><th class="r" title="Dividenden netto im laufenden Jahr; darunter: noch nicht reinvestiert">Dividenden ${todayIso().slice(0, 4)}</th><th class="r">Wert CHF</th><th class="r">Anteil</th><th class="r">G/V CHF</th><th class="r">G/V %</th><th></th></tr></thead>
+        <thead><tr><th>${by === 'depot' ? 'Depot' : by === 'bank' ? 'Bank' : 'Zweck / Strategie'}</th>${by === 'depot' ? '<th>Bank</th><th>Zweck</th><th title="Bezug für G/V und Regeln">Basis</th>' : '<th class="r">Depots</th>'}<th class="r">Titel</th><th class="r" title="Barbestand bzw. freier Investitionsbetrag">Bar CHF</th><th class="r" title="Dividenden, Coupons und Zinsen netto im laufenden Jahr; darunter: noch nicht reinvestiert">Erträge ${todayIso().slice(0, 4)}</th><th class="r">Wert CHF</th><th class="r">Anteil</th><th class="r" title="Kurs plus erhaltene Zahlungen">Ertrag CHF</th><th class="r" title="Kurs plus erhaltene Zahlungen">Ertrag %</th><th></th></tr></thead>
         <tbody>${rows
           .map((g) => {
             const dp = by === 'depot' ? d.depot.depots.find((x) => x.id === g.key) : null;
             const view = by === 'depot' ? { by: 'depot', value: g.key } : { by, value: g.key };
+            const t = withIncome(valuate(d.depot.positions.filter((p) => g.depots.includes(p.depotId)), quotes, fx, d.depot.depots), d.journal, d.depot.depots, g.depots);
             return `<tr>
               <td><a href="#/depots" data-view="${esc(JSON.stringify(view))}"><strong>${esc(g.label)}</strong></a>${dp?.note ? `<br><small class="muted">${esc(dp.note)}</small>` : ''}</td>
               ${by === 'depot' ? `<td>${esc(dp.bank || '–')}</td><td>${esc(dp.purpose || '–')}</td><td>${BASIS_LABEL[dp.basis] || 'Startkurs'}</td>` : `<td class="r">${g.depots.length}</td>`}
@@ -1272,8 +1548,8 @@ function viewDepots() {
               <td class="r">${chf(dividendStats(d.journal, { depotIds: g.depots, today: todayIso() }).yearChf)}${g.dividendPoolChf > 0 ? `<br><small class="muted">zum Reinvestieren ${chf(g.dividendPoolChf)}</small>` : ''}</td>
               <td class="r">${chf(g.valueChf)}</td>
               <td class="r">${pct(g.sharePct, false)}</td>
-              <td class="r ${cls(g.pnlChf)}">${chf(g.pnlChf)}</td>
-              <td class="r ${cls(g.pnlPct)}">${pct(g.pnlPct)}</td>
+              <td class="r ${cls(t.returnChf)}">${chf(t.returnChf)}</td>
+              <td class="r ${cls(t.returnPct)}">${pct(t.returnPct)}</td>
               <td class="r">${by === 'depot' ? `<button class="btn small" data-edit="${esc(g.key)}">Bearbeiten</button>` : ''}</td>
             </tr>`;
           })
@@ -1327,9 +1603,10 @@ function openDepot(id) {
       <label>Notiz<input name="note" value="${esc(dp?.note || '')}"></label>
       <div class="grid2">
         <label>Barbestand (frei investierbar) CHF<input name="cashChf" type="number" step="any" value="${dp?.cashChf ?? ''}" placeholder="leer = nicht erfasst"></label>
-        <label>Dividenden zum Reinvestieren CHF<input name="dividendPoolChf" type="number" step="any" min="0" value="${dp ? dp.dividendPoolChf || 0 : 0}"></label>
+        <label>Erträge zum Reinvestieren CHF<input name="dividendPoolChf" type="number" step="any" min="0" value="${dp ? dp.dividendPoolChf || 0 : 0}"></label>
       </div>
-      <p class="muted small">Käufe ziehen den Barbestand ab, Verkäufe und Dividenden zählen ihn dazu. Er zählt zum Depotwert für das Gewicht pro Titel, und Kauf-/Nachkaufsignale zeigen, ob er reicht. Dividenden zum Reinvestieren: erfasste Dividenden, die noch nicht wieder angelegt sind. Ein Kauf in diesem Depot baut sie ab. Hier lässt sich der Wert von Hand korrigieren.</p>
+      <p class="muted small">Käufe ziehen den Barbestand ab, Verkäufe und Erträge zählen ihn dazu. Er zählt zum Depotwert für das Gewicht pro Titel, und Kauf-/Nachkaufsignale zeigen, ob er reicht. Erträge zum Reinvestieren: Dividenden, Coupons und Zinsen, die noch nicht wieder angelegt sind. Ein Kauf in diesem Depot baut sie ab. Hier lässt sich der Wert von Hand korrigieren.</p>
+      <label class="check"><input type="checkbox" name="autoIncome" value="1" ${dp?.autoIncome === false ? '' : 'checked'}> Dividenden und Coupons automatisch buchen</label>
       <label>Basis für G/V und Regeln<select name="basis">
         <option value="start" ${dp?.basis !== 'cost' ? 'selected' : ''}>Startkurs (Neustart ab Stichtag)</option>
         <option value="cost" ${dp?.basis === 'cost' ? 'selected' : ''}>Einstand (wo bekannt, sonst Startkurs)</option>
@@ -1345,7 +1622,7 @@ function openDepot(id) {
   form.onsubmit = (e) => {
     e.preventDefault();
     const f = formData(form);
-    const item = { id: dp?.id || newId('d'), name: f.name.trim() || dp?.name || f.bank.trim() || `Depot ${d.depot.depots.length + 1}`, bank: f.bank, purpose: f.purpose, note: f.note, basis: f.basis === 'cost' ? 'cost' : 'start', cashChf: f.cashChf === '' ? null : Number(f.cashChf), dividendPoolChf: Math.max(Number(f.dividendPoolChf) || 0, 0) };
+    const item = { id: dp?.id || newId('d'), name: f.name.trim() || dp?.name || f.bank.trim() || `Depot ${d.depot.depots.length + 1}`, bank: f.bank, purpose: f.purpose, note: f.note, basis: f.basis === 'cost' ? 'cost' : 'start', cashChf: f.cashChf === '' ? null : Number(f.cashChf), dividendPoolChf: Math.max(Number(f.dividendPoolChf) || 0, 0), autoIncome: form.elements.autoIncome.checked };
     busy(form.querySelector('.primary'), () =>
       store.mutate((data) => {
         if (data.depot.depots.some((x) => x.id !== item.id && x.name.toLowerCase() === item.name.toLowerCase())) throw new Error('Es gibt schon ein Depot mit diesem Namen.');
@@ -1353,7 +1630,7 @@ function openDepot(id) {
         if (i >= 0) data.depot.depots[i] = { ...data.depot.depots[i], ...item };
         else data.depot.depots.push(item);
         data.depot.updatedAt = new Date().toISOString();
-        data.journal.entries.push({ id: newId('j'), kind: 'depot_change', date: todayIso(), at: new Date().toISOString(), action: i >= 0 ? 'geändert' : 'neu', depotId: item.id, summary: [item.name, item.bank, item.purpose, `Basis ${BASIS_LABEL[item.basis]}`, item.cashChf != null ? `Barbestand CHF ${chf(item.cashChf)}` : '', item.dividendPoolChf ? `Dividenden zum Reinvestieren CHF ${chf(item.dividendPoolChf)}` : ''].filter(Boolean).join(' · ') });
+        data.journal.entries.push({ id: newId('j'), kind: 'depot_change', date: todayIso(), at: new Date().toISOString(), action: i >= 0 ? 'geändert' : 'neu', depotId: item.id, summary: [item.name, item.bank, item.purpose, `Basis ${BASIS_LABEL[item.basis]}`, item.cashChf != null ? `Barbestand CHF ${chf(item.cashChf)}` : '', item.dividendPoolChf ? `Erträge zum Reinvestieren CHF ${chf(item.dividendPoolChf)}` : ''].filter(Boolean).join(' · ') });
       }, `Depot ${dp ? 'geändert' : 'neu'}: ${item.name}`),
     ).then(() => {
       dlg.close();
@@ -1783,11 +2060,11 @@ function viewJournal() {
   const entries = [...d.journal.entries].sort((a, b) => (b.at || b.date).localeCompare(a.at || a.date));
   const filter = sessionStorage.getItem('journalFilter') || 'all';
   const shown = entries.filter((e) => filter === 'all' || e.kind === filter);
-  const label = { trade: 'Trade', dividend: 'Dividende', rule_change: 'Regel', correction: 'Korrektur', depot_change: 'Depot', note: 'Notiz', thesis_check: 'Thesen-Check', signal_snooze: 'Signal' };
+  const label = { trade: 'Trade', dividend: 'Ertrag', rule_change: 'Regel', correction: 'Korrektur', depot_change: 'Depot', note: 'Notiz', thesis_check: 'Thesen-Check', signal_snooze: 'Signal' };
   main.innerHTML = `
     <section class="card">
-      <div class="row-between"><h2>Journal</h2><div><button class="btn small" id="div">Dividende erfassen</button> <button class="btn primary small" id="trade">Trade erfassen</button></div></div>
-      <div class="filters">${[['all', 'Alle'], ['trade', 'Trades'], ['dividend', 'Dividenden'], ['rule_change', 'Regeländerungen'], ['correction', 'Korrekturen'], ['thesis_check', 'Thesen-Checks'], ['signal_snooze', 'Zurückgestellt']].map(([k, l]) => `<button class="btn small ${filter === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
+      <div class="row-between"><h2>Journal</h2><div><button class="btn small" id="div">Ertrag erfassen</button> <button class="btn primary small" id="trade">Trade erfassen</button></div></div>
+      <div class="filters">${[['all', 'Alle'], ['trade', 'Trades'], ['dividend', 'Erträge'], ['rule_change', 'Regeländerungen'], ['correction', 'Korrekturen'], ['thesis_check', 'Thesen-Checks'], ['signal_snooze', 'Zurückgestellt']].map(([k, l]) => `<button class="btn small ${filter === k ? 'primary' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
       ${
         shown.length
           ? `<ul class="journal">${shown
@@ -1795,11 +2072,13 @@ function viewJournal() {
                 let body = '';
                 if (e.kind === 'trade')
                   body = `<strong>${e.side === 'buy' ? 'Kauf' : 'Verkauf'} ${num(e.shares, e.shares % 1 ? 4 : 0)} ${esc(e.symbol)}</strong> zu ${num(e.price)} ${esc(e.currency)} · CHF ${chf(e.amountChf)}
-                  ${typeof e.realizedChf === 'number' ? ` · realisiert <span class="${cls(e.realizedChf)}">CHF ${chf(e.realizedChf)}</span>${e.realizedBasis === 'start' ? ' <small class="muted">(ab Startkurs)</small>' : ''}` : ''}${typeof e.cashAfterChf === 'number' ? ` <small class="muted">· Barbestand danach CHF ${chf(e.cashAfterChf)}</small>` : ''}${typeof e.reinvestedChf === 'number' ? ` <small class="muted">· davon Dividenden reinvestiert CHF ${chf(e.reinvestedChf)}</small>` : ''}
+                  ${typeof e.realizedChf === 'number' ? ` · realisiert <span class="${cls(e.realizedChf)}">CHF ${chf(e.realizedChf)}</span>${e.realizedBasis === 'start' ? ' <small class="muted">(ab Startkurs)</small>' : ''}` : ''}${typeof e.cashAfterChf === 'number' ? ` <small class="muted">· Barbestand danach CHF ${chf(e.cashAfterChf)}</small>` : ''}${typeof e.reinvestedChf === 'number' ? ` <small class="muted">· davon Erträge reinvestiert CHF ${chf(e.reinvestedChf)}</small>` : ''}
                   ${e.ruleBreak ? ' <span class="chip st-triggered">Regelbruch</span>' : ` <span class="chip st-none">Regel: ${esc(e.ruleText || '')}</span>`}${e.checklistMissing?.length ? ` <span class="chip warn">Checkliste unvollständig</span>` : ''}
                   <br><small class="muted">These gültig: ${esc(e.checklist?.thesisValid || '–')} · Ausstieg: ${esc(e.checklist?.exitPlan || '–')} · Stimmung: ${esc(e.checklist?.mood || '–')} · Grund: ${esc(e.checklist?.reason || '–')}</small>`;
                 else if (e.kind === 'dividend')
-                  body = `<strong>Dividende${e.symbol ? ` ${esc(e.symbol)}` : ''}</strong> CHF ${chf(e.netChf, 2)} netto${typeof e.withholdingChf === 'number' && e.withholdingChf ? ` <small class="muted">(Quellensteuer CHF ${chf(e.withholdingChf, 2)})</small>` : ''}${typeof e.cashAfterChf === 'number' ? ` <small class="muted">· Barbestand danach CHF ${chf(e.cashAfterChf)}</small>` : ''}${e.note ? `<br><small class="muted">${esc(e.note)}</small>` : ''}`;
+                  body = e.cancelled
+                    ? `<strong>${INCOME_TYPES[e.type || 'dividend']} ${esc(e.symbol || '')}</strong> ${e.cancelledNetChf ? `CHF ${chf(e.cancelledNetChf, 2)} storniert` : 'nicht bezahlt'}`
+                    : `<strong>${INCOME_TYPES[e.type || 'dividend']}${e.symbol ? ` ${esc(e.symbol)}` : ''}</strong> CHF ${chf(e.netChf, 2)}${e.type === 'vst_refund' ? '' : ' netto'}${e.estimated ? ' <span class="chip warn" title="Vom Prüflauf gerechnet, noch nicht mit dem Bankbeleg verglichen">geschätzt</span>' : ''}${typeof e.withholdingChf === 'number' && e.withholdingChf ? ` <small class="muted">(${e.vst ? 'VST' : 'Quellensteuer'} CHF ${chf(e.withholdingChf, 2)})</small>` : ''}${e.toCash === false ? ' <small class="muted">· nachgetragen, ohne freies Geld</small>' : typeof e.cashAfterChf === 'number' ? ` <small class="muted">· Barbestand danach CHF ${chf(e.cashAfterChf)}</small>` : ''} <button class="btn small" data-income="${esc(e.id)}">${e.estimated ? 'Prüfen' : 'Ändern'}</button>${e.note ? `<br><small class="muted">${esc(e.note)}</small>` : ''}`;
                 else if (e.kind === 'depot_change') body = `Depot ${esc(e.action)}: <strong>${esc(e.summary)}</strong>`;
                 else if (e.kind === 'rule_change') body = `Regel ${esc(e.action)}: ${esc(e.summary)}`;
                 else if (e.kind === 'thesis_check') body = `Thesen-Check <strong>${esc(e.symbol)}</strong>: ${esc(THESIS_VERDICTS[e.verdict] || e.verdict)}${e.note ? ` · ${esc(e.note)}` : ''}${e.secondDelay ? ' · <span class="neg">zum zweiten Mal verzögert</span>' : ''}`;
@@ -1815,6 +2094,7 @@ function viewJournal() {
     </section>`;
   document.getElementById('trade').onclick = () => openTradeForm(null);
   document.getElementById('div').onclick = () => openDividendForm(null);
+  main.querySelectorAll('[data-income]').forEach((b) => (b.onclick = () => openIncomeEdit(b.dataset.income)));
   main.querySelectorAll('[data-f]').forEach(
     (b) =>
       (b.onclick = () => {

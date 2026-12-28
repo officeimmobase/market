@@ -22,11 +22,12 @@ Die Vorlage liegt in [`vorlage/market-data`](../vorlage/market-data): leeres Dep
 
 > Übernimm die Startvorlage aus dem Ordner vorlage/market-data von https://github.com/officeimmobase/market unverändert ins Hauptverzeichnis unseres Daten-Repositorys, auf den Branch main. Auch die versteckten Dateien (.github, .gitignore).
 
-**Von Hand:** im Konto des Daten-Repositorys anmelden, dort **Add file → Create new file** wählen und drei Dateien anlegen:
+**Von Hand:** im Konto des Daten-Repositorys anmelden, dort **Add file → Create new file** wählen und vier Dateien anlegen:
 
 1. `README.md` mit dem Inhalt aus der Vorlage.
 2. `.github/workflows/daily-check.yml` mit dem Inhalt aus der [Vorlage](../vorlage/market-data/.github/workflows/daily-check.yml).
 3. `depot.json` mit dem Inhalt aus der [Vorlage](../vorlage/market-data/depot.json). Die übrigen Dateien legt die App selbst an.
+4. `CLAUDE.md` mit dem Inhalt aus der [Vorlage](../vorlage/market-data/CLAUDE.md). So kennt Claude in jedem Projekt die gemeinsamen Anweisungen der App.
 
 Der Branch muss `main` heissen und das Repository **privat** sein.
 
@@ -56,3 +57,17 @@ Der Schlüssel für den Chat mit Claude gilt ebenfalls nur für dieses Depot und
 4. Unter **Actions → Täglicher Prüflauf → Run workflow** den ersten Lauf starten.
 
 Danach läuft er Montag bis Freitag nach Börsenschluss in New York. GitHub lässt geplante Läufe manchmal aus oder startet sie verspätet. Zuverlässiger ist eine geplante Aufgabe im Claude-Projekt, die den Workflow `daily-check.yml` Montag bis Freitag um 23:15 Uhr (Zürich) mit `sofort=false` startet. Doppelte Läufe verhindert der Workflow selbst.
+
+## 5. Bestehendes Depot auf den Stand der Vorlage bringen
+
+Ändert sich die Vorlage, bleibt die Kopie im Daten-Repository auf dem alten Stand. Claude im Projekt des Depots bitten:
+
+> Bring unser Daten-Repository auf den Stand der Vorlage, nach Abschnitt 5 von docs/WEITERES-DEPOT.md in https://github.com/officeimmobase/market.
+
+Für Claude gilt dabei:
+
+1. `CLAUDE.md` aus der Vorlage übernehmen. Gibt es schon eine, nur den fehlenden Verweis ergänzen.
+2. `.github/workflows/daily-check.yml` mit der Vorlage abgleichen. Eigene Anpassungen behalten, etwa den Zusatz `&name=…` in `APP_URL`.
+3. `BUCHE_ERTRAEGE: '1'` und `journal.json` in der Zeile `git add` gehören zusammen. Mit nur dem ersten würde jede Nacht erneut ins freie Geld gebucht.
+4. Datendateien (`depot.json`, `journal.json`, `rules.json`, `watchlist.json`) nie mit der Vorlage überschreiben.
+5. Danach strukturierte Produkte ohne `product` nennen und die Angaben aus dem öffentlich abrufbaren Factsheet ergänzen, siehe [Strukturiertes Produkt erfassen](STRUKTURIERTE-PRODUKTE.md).

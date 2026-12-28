@@ -21,6 +21,7 @@ import { storageKey } from './profile.js';
 import Anthropic from './vendor/anthropic-sdk.js';
 import { store, newId, readExtra, writeExtra, todayIso } from './store.js';
 import { esc, toast, formData, dateTime, chf, num, date } from './ui.js';
+import { withIncome } from './engine/income.js';
 import { valuate, posKey, fxRate, dividendStats } from './engine/portfolio.js';
 import { RULE_TYPES, GROUPS, STATUS_LABELS, ACTION_LABELS, describeRule, validateRule, parseSteps } from './engine/rules.js';
 
@@ -180,7 +181,7 @@ function ruleCatalog() {
 function dataSnapshot(context) {
   const d = store.data;
   const { quotes = {}, fx = {} } = d.prices || {};
-  const v = valuate(d.depot.positions, quotes, fx, d.depot.depots);
+  const v = withIncome(valuate(d.depot.positions, quotes, fx, d.depot.depots), d.journal, d.depot.depots);
   const sig = d.signals?.items || [];
   const depotNames = new Map(d.depot.depots.map((x) => [x.id, x.name]));
   const inDepot = new Map();
@@ -218,12 +219,15 @@ function dataSnapshot(context) {
       wertChf: rnd(r.valueChf, 0),
       gvProzentLokal: rnd(r.pnlPct, 1),
       gvProzentChf: rnd(r.pnlPctChf, 1),
+      erhalteneZahlungenChf: rnd(r.incomeChf, 0),
+      gesamtertragProzent: rnd(r.returnPct, 1),
       gewichtImDepotProzent: rnd(weightInDepot(r), 1),
       gewichtGesamtProzent: rnd(r.weightPct, 1),
       gd50: rnd(q.sma50, 4),
       gd200: rnd(q.sma200, 4),
       hoch52w: rnd(q.high52w, 4),
       gekauftAb: r.openedAt || null,
+      ...(r.product ? { produkt: r.product } : {}),
       ...(r.incomplete?.length ? { fehlt: r.incomplete } : {}),
       notiz: r.note || null,
       these: r.thesis || null,

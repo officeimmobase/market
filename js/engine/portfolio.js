@@ -282,7 +282,8 @@ export function applyTrade(depot, trade) {
 /**
  * Bucht eine Dividendengutschrift in ein Depot.
  * div: { depotId, netChf (gutgeschrieben, nach Quellensteuer), toCash = true }
- * Der Betrag zählt zum Barbestand (falls erfasst) und zu den Dividenden zum Reinvestieren.
+ * Der Betrag zählt zum Barbestand (falls erfasst) und zu den Erträgen zum Reinvestieren.
+ * toCash = false: frühere Zahlung nur nachtragen, beides bleibt unverändert.
  * Rückgabe: { depot, cashAfter, poolAfter }
  */
 export function applyDividend(depot, div) {
@@ -296,7 +297,7 @@ export function applyDividend(depot, div) {
     return {
       ...x,
       cashChf: known(x.cashChf) && div.toCash !== false ? round(x.cashChf + net, 2) : x.cashChf,
-      dividendPoolChf: round((x.dividendPoolChf || 0) + net, 2),
+      dividendPoolChf: div.toCash !== false ? round((x.dividendPoolChf || 0) + net, 2) : x.dividendPoolChf || 0,
     };
   });
   const dp = depots.find((x) => x.id === depotId);
@@ -304,7 +305,7 @@ export function applyDividend(depot, div) {
 }
 
 /**
- * Dividenden laut Journal. depotId = null: alle Depots; symbol optional.
+ * Erträge laut Journal (Dividenden, Coupons, Zinsen, VST-Rückerstattungen). depotId = null: alle Depots; symbol optional.
  * Rückgabe: { yearChf, prevYearChf, last12mChf, totalChf, withholdingYearChf, count, bySymbol: Map }
  */
 export function dividendStats(journal, { depotId = null, depotIds = null, symbol = null, today } = {}) {
@@ -314,7 +315,7 @@ export function dividendStats(journal, { depotId = null, depotIds = null, symbol
   const from12 = `${prev}${t.slice(4)}`;
   const r = { yearChf: 0, prevYearChf: 0, last12mChf: 0, totalChf: 0, withholdingYearChf: 0, count: 0, bySymbol: new Map() };
   for (const e of journal?.entries || []) {
-    if (e.kind !== 'dividend' || !known(e.netChf)) continue;
+    if (e.kind !== 'dividend' || e.cancelled || !known(e.netChf)) continue;
     if (depotId && e.depotId !== depotId) continue;
     if (depotIds && !depotIds.includes(e.depotId)) continue;
     if (symbol && e.symbol !== symbol) continue;

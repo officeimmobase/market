@@ -14,12 +14,16 @@
 //   NOTIFY_NOW    1 = Meldung sofort senden (manueller Lauf). Sonst kommt sie um 12:00 Uhr Zürich:
 //                 Läufe in der Nacht planen sie bei ntfy für den Mittag ein, verspätete Läufe
 //                 zwischen 12 und 22 Uhr senden sofort.
+//   BUCHE_ERTRAEGE 1 = fällige Dividenden und Coupons in depot.json und journal.json buchen. Nur setzen,
+//                 wenn der Workflow journal.json mitspeichert, sonst würde jede Nacht erneut gebucht.
+//                 Ohne Angabe erscheinen sie in der App zum Bestätigen.
 //   NOW           Zeitpunkt ISO (nur für Tests)
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { computeIndicators, highSince, dividendIndicators } from '../js/engine/indicators.js';
 import { evaluate, updateSnoozes, RULE_TYPES, ACTION_LABELS } from '../js/engine/rules.js';
+import { bookIncome, INCOME_TYPES } from '../js/engine/income.js';
 import { normalizeDepot, posKey, fillStartPrices, basisMap, basisOf } from '../js/engine/portfolio.js';
 
 const args = process.argv.slice(2);
@@ -77,11 +81,13 @@ export async function main() {
   const problems = [];
   const quotes = {};
   const seriesBySymbol = {};
+  const dividendsBySymbol = {};
   await mapLimit([...instruments.values()], 4, async (ins) => {
     try {
       const { currency, series, dividends } = await source.fetchDaily(ins.yahoo);
       const ind = { ...computeIndicators(series), ...(dividendIndicators(series, dividends, ins.specialDividends) || {}) };
       seriesBySymbol[ins.symbol] = series;
+      if (ins.held) dividendsBySymbol[ins.symbol] = { currency, items: dividends };
       quotes[ins.symbol] = { yahoo: ins.yahoo, currency, ...ind, stale: false };
       if (ins.currency && currency && ins.currency !== currency) {
         problems.push(`${ins.symbol} (${ins.yahoo}): Kursquelle liefert ${currency}, erfasst ist ${ins.currency}. Börsenkürzel prüfen.`);
@@ -92,7 +98,7 @@ export async function main() {
     }
   });
 
-  const currencies = new Set([...instruments.values()].map((i) => i.currency).filter(Boolean));
+  const currencies = new Set([...[...instruments.values()].map((i) => i.currency), ...Object.values(dividendsBySymbol).filter((x) => x.items?.length).map((x) => x.currency)].filter(Boolean));
   const fx = { CHF: 1 };
   for (const cur of currencies) {
     if (cur === 'CHF') continue;
@@ -106,10 +112,17 @@ export async function main() {
 
   // Fehlende Startkurse (neue Positionen) mit dem heutigen Schlusskurs setzen.
   const filled = fillStartPrices(depot, { quotes: Object.fromEntries(Object.entries(quotes).filter(([, q]) => !q.stale)), fx });
-  if (filled.changed.length) {
-    depot = filled.depot;
-    await writeJson('depot.json', { ...depot, updatedAt: new Date().toISOString() });
-    console.log(`Startkurs gesetzt: ${filled.changed.join(', ')}`);
+  depot = filled.depot;
+  if (filled.changed.length) console.log(`Startkurs gesetzt: ${filled.changed.join(', ')}`);
+
+  // Fällige Dividenden und Coupons buchen, erwartete für die App festhalten
+  const income = bookIncome({ depot, journal, dividends: dividendsBySymbol, fx, previousExpected: previous.expected, today, canBook: process.env.BUCHE_ERTRAEGE === '1' });
+  depot = income.depot;
+  if (filled.changed.length || income.changed) await writeJson('depot.json', { ...depot, updatedAt: new Date().toISOString() });
+  if (income.entries.length) {
+    journal.entries = [...(journal.entries || []), ...income.entries];
+    await writeJson('journal.json', journal);
+    console.log(`Erträge gebucht: ${income.entries.map((e) => `${e.symbol} (${INCOME_TYPES[e.type]})`).join(', ')}`);
   }
 
   // Höchstkurs seit Kauf bzw. Stichtag (je nach Basis des Depots) für den Trailing-Stop nachführen
@@ -127,7 +140,7 @@ export async function main() {
     if (high != null) highSinceBuy[key] = { since, high };
   }
 
-  const prices = { asOf: new Date().toISOString(), source: sourceName, fx, quotes, problems };
+  const prices = { asOf: new Date().toISOString(), source: sourceName, fx, quotes, expected: income.expected, problems };
   const newState = { ...state, highSinceBuy };
   const result = evaluate({ depot, watchlist, rules, prices, state: newState, journal, today });
   newState.snoozes = updateSnoozes(result.items, journal, quotes, state.snoozes, today);
@@ -167,7 +180,11 @@ export async function main() {
   for (const p of problems) console.log(`Hinweis: ${p}`);
   for (const s of freshStronger) lines.push(`${s.symbol}: ${ACTION_LABELS[s.action] || s.action} – stärker geworden (auf der Warteliste)`);
   if (freshQueued.length) lines.push(`+${freshQueued.length} ${freshQueued.length === 1 ? 'weiteres Kaufsignal' : 'weitere Kaufsignale'} auf der Warteliste (Kaufbudget, Details in der App)`);
-  for (const l of lines) console.log(`Neu: ${l}`);
+  // Erträge: gebuchte und neu zu bestätigende, ohne Beträge
+  const incomeLines = income.entries.filter((e) => e.toCash !== false).map((e) => `${e.symbol}: ${INCOME_TYPES[e.type]} gebucht`);
+  const askedBefore = new Set((previous.expected || []).filter((x) => x.due).map((x) => x.id));
+  for (const x of income.expected) if (x.due && !askedBefore.has(x.id)) incomeLines.push(`${x.symbol}: ${INCOME_TYPES[x.type]} in der App bestätigen`);
+  for (const l of [...lines, ...incomeLines]) console.log(`Neu: ${l}`);
 
   let message = null;
   const daily = rules.notify?.dailyReport ? dailyReport({ depot, quotes, fx, result, triggered, queued, problems, instruments }) : null;
@@ -175,6 +192,10 @@ export async function main() {
   else if (lines.length) message = { title: `MarketApp: ${freshQueuedAll.length === 1 ? '1 Kaufsignal' : `${freshQueuedAll.length} Kaufsignale`} auf der Warteliste`, body: lines.join('\n') + (daily ? `\n\n${daily}` : ''), tags: 'hourglass' };
   else if (failedAll) message = { title: 'MarketApp: Prüflauf ohne Kurse', body: 'Die Kurse konnten heute nicht geladen werden. Details im Daten-Repository unter Actions.', tags: 'warning' };
   else if (daily) message = { title: `MarketApp: Tagesbericht ${today.split('-').reverse().join('.')}`, body: daily, tags: 'memo' };
+  if (incomeLines.length) {
+    if (message) message.body = `${incomeLines.join('\n')}\n\n${message.body}`;
+    else message = { title: 'MarketApp: Erträge', body: incomeLines.join('\n'), tags: 'moneybag' };
+  }
   if (message) {
     const now = process.env.NOW ? new Date(process.env.NOW) : new Date();
     message.at = process.env.NOTIFY_NOW === '1' ? null : deliveryTime(now);

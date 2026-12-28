@@ -67,6 +67,8 @@ jobs:
         run: node app/check/run.mjs --data .
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          # Dividenden und Coupons buchen. Nur zusammen mit journal.json im Schritt «Ergebnis speichern».
+          BUCHE_ERTRAEGE: '1'
           # Von Hand gestartet: Meldung sofort (ausser «sofort» ist aus, z.B. beim täglichen
           # externen Auslöser). Geplant: Meldung um 12:00 Uhr Zürich.
           NOTIFY_NOW: ${{ github.event_name == 'workflow_dispatch' && inputs.sofort && '1' || '' }}
@@ -78,7 +80,7 @@ jobs:
         run: |
           git config user.name "MarketApp Prüflauf"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add prices signals.json state.json depot.json
+          git add prices signals.json state.json depot.json journal.json
           if git diff --cached --quiet; then echo "Keine Änderungen"; exit 0; fi
           git commit -m "Prüflauf $(date -u +%F)"
           result=$(git rev-parse HEAD)
@@ -88,12 +90,12 @@ jobs:
             else
               # Konflikt, z.B. weil depot.json in der App gleichzeitig geändert wurde:
               # Stand der App behalten und nur Kurse, Signale und Zustand speichern.
-              # Fehlende Startkurse setzt dann die App beim nächsten Öffnen.
+              # Fehlende Startkurse setzt dann die App beim nächsten Öffnen, Erträge bucht der nächste Lauf.
               git rebase --abort || true
               git fetch --quiet origin main
               git reset --hard --quiet origin/main
               git checkout "$result" -- prices signals.json state.json
-              git commit -m "Prüflauf $(date -u +%F) (ohne depot.json)" && git push && exit 0
+              git commit -m "Prüflauf $(date -u +%F) (ohne depot.json und journal.json)" && git push && exit 0
             fi
             sleep 5
           done

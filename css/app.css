@@ -30,7 +30,7 @@ h1, h2, h3 { margin: 0 0 10px; } h2 { font-size: 1.15rem; } h3 { font-size: 1rem
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
-.kpi span { color: var(--muted); font-size: .85em; } .kpi strong { font-size: 1.35rem; } .kpi strong.small { font-size: 1rem; }
+.kpi > span { color: var(--muted); font-size: .85em; } .kpi strong small { font-size: .7em; font-weight: 600; } .kpi strong { font-size: 1.35rem; } .kpi strong.small { font-size: 1rem; }
 .note { background: var(--none-bg); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; }
 .note.warn { background: var(--watch-bg); color: var(--text); }
 .tablewrap { overflow-x: auto; }
@@ -193,3 +193,7 @@ sup a { text-decoration: none; }
 .slider { display: flex; flex-direction: column; gap: 4px; }
 .slider input[type=range] { width: 100%; }
 table.rank td { vertical-align: top; }
+
+/* Ankreuzfelder in Formularen */
+.form label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.form label.check input { width: auto; flex: none; }

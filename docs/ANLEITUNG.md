@@ -141,15 +141,19 @@ Pro Depot wählst du unter **Depots → Bearbeiten → Basis für G/V und Regeln
 
 ### Barbestand (freier Investitionsbetrag)
 
-Unter **Depots → Bearbeiten** trägst du pro Depot den **Barbestand** in CHF ein, also den Betrag, der frei investierbar ist (leer = nicht erfasst). Erfasste Käufe ziehen ihn ab, Verkäufe und Dividenden zählen ihn dazu. Die Startseite zeigt ihn als «Freies Geld», das Gewicht pro Titel rechnet ihn zum Depotwert, und Kauf- und Nachkaufsignale sagen, ob er für die Tranche reicht. Gleiche ihn ab und zu mit dem Bankauszug ab.
+Unter **Depots → Bearbeiten** trägst du pro Depot den **Barbestand** in CHF ein, also den Betrag, der frei investierbar ist (leer = nicht erfasst). Erfasste Käufe ziehen ihn ab, Verkäufe und Erträge zählen ihn dazu. Die Startseite zeigt ihn als «Freies Geld», das Gewicht pro Titel rechnet ihn zum Depotwert, und Kauf- und Nachkaufsignale sagen, ob er für die Tranche reicht. Gleiche ihn ab und zu mit dem Bankauszug ab.
 
-### Dividenden
+### Dividenden, Coupons und Zinsen
 
-Kommt eine Dividende, tippst du auf **Dividende erfassen** (unter **Depots**, **Freies Geld**, im Journal oder beim Titel). Du gibst Depot, Titel und den **gutgeschriebenen Betrag in CHF** laut Bankbeleg ein, also nach Quellensteuer. Die Quellensteuer kannst du zusätzlich eintragen, damit du sie für die Steuererklärung beisammen hast.
+Der tägliche Prüflauf bucht **Dividenden und Coupons automatisch**. Der Nettobetrag zählt zum Barbestand des Depots und zu den **Erträgen zum Reinvestieren**. Ausschalten lässt es sich pro Depot unter **Depots → Bearbeiten**.
 
-- Der Betrag zählt zum Barbestand des Depots (falls erfasst).
-- Er landet zusätzlich bei **Dividenden zum Reinvestieren**. Der nächste Kauf im selben Depot baut diesen Betrag ab, das Journal zeigt beim Kauf «davon Dividenden reinvestiert». Den Wert kannst du unter **Depots → Bearbeiten** von Hand korrigieren.
-- Die Seite **Freies Geld** zeigt die Dividenden des laufenden Jahres, die Depot-Seite die Summe pro Depot, Bank und Zweck. Kauf- und Nachkaufsignale nennen den Betrag, der noch zum Reinvestieren bereitliegt.
+- **Dividenden:** Stückzahl vor dem Ex-Datum mal Betrag pro Aktie, abzüglich des üblichen Steuerabzugs am Börsenplatz. Zahltag und Abzug kennt die Kursquelle nicht, sie sind geschätzt. Das Journal markiert solche Buchungen als «geschätzt». Mit **Prüfen** gleichst du sie mit dem Bankbeleg ab. Weicht der Abzug bei einem Titel immer ab, trägst du den richtigen Satz unter **Korrigieren** ein.
+- **Verrechnungssteuer (VST):** Bei Schweizer Aktien bucht die App netto nach 35 %. Die Seite **Freies Geld** zeigt, wie viel VST noch aussteht. Kommt sie zurück, erfasst du sie über **Ertrag erfassen** als «VST-Rückerstattung».
+- **Strukturierte Produkte:** Unter **Coupon und Termine** hinterlegst du einmal die Angaben aus dem Factsheet, siehe [Strukturiertes Produkt erfassen](STRUKTURIERTE-PRODUKTE.md). An jedem Termin bucht die App den Coupon. Ist er an eine Bedingung geknüpft, fragt sie zuerst nach.
+- **Von Hand:** **Ertrag erfassen** gibt es unter **Depots**, **Freies Geld**, im Journal und beim Titel, zum Beispiel für Zinsen. Frühere Zahlungen lassen sich nachtragen, ohne das freie Geld zu erhöhen.
+- Der nächste Kauf im selben Depot baut die Erträge zum Reinvestieren ab.
+
+**Gesamtertrag:** Die Depot-Seite zeigt Kursgewinn oder -verlust plus erhaltene Zahlungen, darunter beides getrennt. Erwartete Zahlungen zählen erst, wenn sie gebucht sind. Zahlungen verkaufter Titel bleiben im Total des Depots enthalten. Die Regeln (Stop, Nachkauf, Gewinnziel) rechnen weiterhin nur mit dem Kurs.
 
 Mit **Neustart ab heute** setzt du den Startkurs neu: für eine Position im Fenster **Korrigieren**, für ein ganzes Depot unter **Depots → Bearbeiten**. Einstand und Kaufdatum bleiben dabei gespeichert.
 
@@ -187,7 +191,7 @@ Mit **Zurückstellen** wählst du, wann sich ein Signal wieder meldet:
 ## Im Alltag
 
 - **Push kommt:** App öffnen, Signal ansehen, entscheiden. Wenn du handelst: zuerst bei der Bank ausführen, dann in der App **Trade erfassen** und die Checkliste ausfüllen. Stückzahl und Einstand werden automatisch nachgeführt.
-- **Dividende gutgeschrieben:** **Dividende erfassen**, Betrag laut Bankbeleg.
+- **Dividende oder Coupon gutgeschrieben:** die App bucht selbst. Im Journal mit **Prüfen** den Betrag laut Bankbeleg bestätigen.
 - **Spontane Idee:** Trade trotzdem erfassen, «Keine Regel» wählen. Er wird als Regelbruch markiert und zählt in der Auswertung.
 - **Abspaltung, Split, Gratisaktien:** Titel anklicken, **Korrigieren**, Grund angeben.
 - **Etwa vierteljährlich:** Depot in der App mit den Bankauszügen vergleichen.
