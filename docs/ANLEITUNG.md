@@ -153,7 +153,11 @@ Der tägliche Prüflauf bucht **Dividenden und Coupons automatisch**. Der Nettob
 - **Von Hand:** **Ertrag erfassen** gibt es unter **Depots**, **Freies Geld**, im Journal und beim Titel, zum Beispiel für Zinsen. Frühere Zahlungen lassen sich nachtragen, ohne das freie Geld zu erhöhen.
 - Der nächste Kauf im selben Depot baut die Erträge zum Reinvestieren ab.
 
-**Gesamtertrag:** Die Depot-Seite zeigt Kursgewinn oder -verlust plus erhaltene Zahlungen, darunter beides getrennt. Erwartete Zahlungen zählen erst, wenn sie gebucht sind. Zahlungen verkaufter Titel bleiben im Total des Depots enthalten. Die Regeln (Stop, Nachkauf, Gewinnziel) rechnen weiterhin nur mit dem Kurs.
+- **Gebühren:** Depotgebühren und Spesen (z.B. für den Steuerauszug) erfasst du im gleichen Formular mit der Art «Gebühr oder Spesen». Sie senken den Barbestand und den Gesamtertrag. Courtagen gehören zum Trade und zählen dort.
+
+**Gesamtertrag:** Die Depot-Seite zeigt Kursgewinn oder -verlust plus erhaltene Zahlungen und Ergebnis aus Verkäufen, abzüglich Gebühren, darunter alles getrennt. Teilverkäufe zählen auch beim Titel, Gebühren nur beim Depot. Die Prozentzahl des Depots misst sich an der Basis der heutigen Positionen. Mit Basis «Startkurs» zählen Verkäufe und Gebühren erst ab dem Start des Depots bzw. ab dem letzten Neustart. Verkäufe ab Einstand, die vor dieser Version der App erfasst oder nachgetragen wurden, zählen dort nicht, weil ihr Ergebnis ab Startkurs nicht bekannt ist. Erwartete Zahlungen zählen erst, wenn sie gebucht sind. Zahlungen verkaufter Titel bleiben im Total des Depots enthalten. Die Regeln (Stop, Nachkauf, Gewinnziel) rechnen weiterhin nur mit dem Kurs.
+
+**Frühere Verkäufe nachtragen:** Ein Journal-Eintrag mit `kind: "trade"`, `side: "sell"` und `backfilled: true` trägt einen Verkauf aus der Zeit vor der App nach. Pflicht sind `id`, `date`, `depotId`, `symbol`, `shares`, `price`, `currency`, `fxRate`, `feesChf`, `amountChf`, `realizedChf` (nach Gebühren) und `realizedBasis: "cost"`. Er ändert weder Stückzahl noch Barbestand und zählt nicht zur Regeltreue. Ein Formular dafür gibt es nicht, Claude trägt solche Verkäufe nach Bestätigung ein.
 
 Mit **Neustart ab heute** setzt du den Startkurs neu: für eine Position im Fenster **Korrigieren**, für ein ganzes Depot unter **Depots → Bearbeiten**. Einstand und Kaufdatum bleiben dabei gespeichert.
 

@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bookIncome, bookExpected, skippedEntry, correctIncome, dividendTax, estimatedPayDate, incomeByType, nextCoupon, withIncome } from '../js/engine/income.js';
-import { normalizeDepot, valuate, dividendStats } from '../js/engine/portfolio.js';
+import { normalizeDepot, valuate, dividendStats, applyTrade, applyFee, ruleAdherence } from '../js/engine/portfolio.js';
 
 const pos = (o) => ({ depotId: 'a', type: 'Aktie', currency: 'CHF', shares: 10, startDate: '2026-12-11', startPrice: 100, startChf: 1000, openedAt: null, ...o });
 const depot = (positions, d = {}) => normalizeDepot({ depots: [{ id: 'a', name: 'A', cashChf: 1000, autoIncomeFrom: '2026-12-11', ...d }], positions });
@@ -178,4 +178,57 @@ test('Workflow der Vorlage: Buchen und Speichern des Journals gehören zusammen'
   const y = readFileSync(new URL('../vorlage/market-data/.github/workflows/daily-check.yml', import.meta.url), 'utf8');
   assert.match(y, /BUCHE_ERTRAEGE: '1'/);
   assert.match(y, /git add .*journal\.json/);
+});
+
+// ---------- Verkäufe und Gebühren im Gesamtertrag ----------
+
+const posA = { depotId: 'a', symbol: 'AAA', yahoo: 'AAA.SW', type: 'Aktie', currency: 'CHF', shares: 10, costPrice: 100, costChf: 1000, openedAt: '2025-01-01', startPrice: 120, startChf: 1200, startDate: '2026-12-01' };
+const sale = (x) => ({ kind: 'trade', side: 'sell', depotId: 'a', symbol: 'AAA', shares: 10, amountChf: 900, feesChf: 10, realizedChf: -110, realizedBasis: 'cost', date: '2026-12-10', ...x });
+const ret = (basis, entries, positions = [posA]) => {
+  const dp = { depots: [{ id: 'a', name: 'A', basis, cashChf: 1000 }], positions };
+  return withIncome(valuate(positions, { AAA: { close: 130 } }, {}, dp.depots), { entries }, dp.depots);
+};
+
+test('Gesamtertrag zählt Verkäufe und Gebühren mit', () => {
+  const fee = { kind: 'fee', depotId: 'a', date: '2026-12-11', amountChf: 25 };
+  const w = ret('cost', [sale(), sale({ symbol: 'ALT', realizedChf: 40 }), fee, { ...fee, cancelled: true }, { ...fee, depotId: 'weg' }]);
+  assert.equal(w.realizedChf, -70);
+  assert.equal(w.feesChf, 25);
+  assert.equal(w.returnChf, 300 - 70 - 25);
+  assert.equal(w.rows[0].realizedChf, -110, 'beim Titel nur seine eigenen Verkäufe');
+  assert.equal(w.rows[0].returnChf, 190);
+  assert.ok(Math.abs(w.rows[0].returnPct - 9.5) < 1e-9, '190 auf 1000 verbliebene und 1000 verkaufte Basis');
+  assert.equal(withIncome(valuate([posA], { AAA: { close: 130 } }, {}, [{ id: 'a', basis: 'cost' }]), { entries: [sale()] }, [{ id: 'a', basis: 'cost' }], ['b']).realizedChf, 0);
+});
+
+test('Verkauf vor einem Rückkauf zählt im Total, nicht beim Titel', () => {
+  const w = ret('cost', [sale({ date: '2024-06-01' })]);
+  assert.equal(w.realizedChf, -110);
+  assert.equal(w.rows[0].realizedChf, 0);
+  assert.ok(Math.abs(w.rows[0].returnPct - 30) < 1e-9);
+});
+
+test('Depot ab Startkurs: nur passende Ergebnisse seit Start bzw. Neustart', () => {
+  assert.equal(ret('start', [sale()]).realizedChf, 0, 'Gewinn ab Einstand gehört nicht dazu');
+  assert.equal(ret('start', [sale({ realizedBasis: 'start' })]).realizedChf, -110);
+  assert.equal(ret('start', [sale({ realizedByBasis: { start: -310, cost: -110 } })]).realizedChf, -310);
+  assert.equal(ret('start', [{ kind: 'fee', depotId: 'a', date: '2023-01-01', amountChf: 25 }]).feesChf, 0, 'Gebühr vor dem Start');
+  const restart = { kind: 'depot_change', action: 'Neustart', depotId: 'a', date: '2026-12-12', at: '2026-12-12T10:00:00Z' };
+  assert.equal(ret('start', [sale({ realizedBasis: 'start' }), restart]).realizedChf, 0);
+  assert.equal(ret('start', [sale({ realizedBasis: 'start', date: '2026-12-12', at: '2026-12-12T11:00:00Z' }), restart]).realizedChf, -110);
+  const b = { ...posA, symbol: 'BBB', startDate: '2026-12-20' };
+  assert.equal(ret('start', [sale({ realizedBasis: 'start' })], [b]).realizedChf, -110, 'alter Titel ganz verkauft, neuer später gekauft');
+});
+
+test('Trade merkt das Ergebnis für beide Basis-Einstellungen; Gebühr senkt nur den Barbestand', () => {
+  const dp = { depots: [{ id: 'a', name: 'A', basis: 'cost', cashChf: 1000, dividendPoolChf: 50 }], positions: [posA] };
+  const r = applyTrade(dp, { side: 'sell', symbol: 'AAA', depotId: 'a', shares: 5, price: 130, fxRate: 1, feesChf: 10, date: '2026-12-20' });
+  assert.deepEqual(r.realizedByBasis, { start: 40, cost: 140 });
+  assert.equal(r.realizedChf, 140);
+  const f = applyFee(dp, { depotId: 'a', amountChf: 30 });
+  assert.equal(f.cashAfter, 970);
+  assert.equal(f.depot.depots[0].dividendPoolChf, 50);
+  assert.equal(applyFee(f.depot, { depotId: 'a', amountChf: -30 }).cashAfter, 1000, 'Storno');
+  assert.equal(applyFee(dp, { depotId: 'a', amountChf: 30, toCash: false }).cashAfter, 1000);
+  assert.equal(ruleAdherence({ entries: [sale({ backfilled: true })] }).length, 0);
 });
