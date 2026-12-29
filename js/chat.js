@@ -220,6 +220,7 @@ function dataSnapshot(context) {
       gvProzentLokal: rnd(r.pnlPct, 1),
       gvProzentChf: rnd(r.pnlPctChf, 1),
       erhalteneZahlungenChf: rnd(r.incomeChf, 0),
+      ergebnisTeilverkaeufeChf: rnd(r.realizedChf, 0),
       gesamtertragProzent: rnd(r.returnPct, 1),
       gewichtImDepotProzent: rnd(weightInDepot(r), 1),
       gewichtGesamtProzent: rnd(r.weightPct, 1),
@@ -242,7 +243,11 @@ function dataSnapshot(context) {
     .slice(0, 20)
     .map((e) =>
       e.kind === 'trade'
-        ? `${e.date} Trade ${e.side === 'buy' ? 'Kauf' : 'Verkauf'} ${e.shares} ${e.symbol}${e.depotId ? ` (${depotNames.get(e.depotId) || e.depotId})` : ''} zu ${e.price} ${e.currency}; ${e.ruleBreak ? 'REGELBRUCH (ohne Regel)' : `Regel: ${e.ruleText}`}; Stimmung: ${e.checklist?.mood}; Grund: ${e.checklist?.reason}`
+        ? e.backfilled
+          ? `${e.date} Nachgetragener Trade ${e.side === 'buy' ? 'Kauf' : 'Verkauf'} ${e.shares} ${e.symbol}`
+          : `${e.date} Trade ${e.side === 'buy' ? 'Kauf' : 'Verkauf'} ${e.shares} ${e.symbol}${e.depotId ? ` (${depotNames.get(e.depotId) || e.depotId})` : ''} zu ${e.price} ${e.currency}; ${e.ruleBreak ? 'REGELBRUCH (ohne Regel)' : `Regel: ${e.ruleText}`}; Stimmung: ${e.checklist?.mood}; Grund: ${e.checklist?.reason}`
+        : e.kind === 'fee'
+          ? `${e.date} Gebühr CHF ${e.amountChf}${e.cancelled ? ' (storniert)' : ''}${e.note ? `: ${e.note}` : ''}`
         : e.kind === 'rule_change'
           ? `${e.date} Regel ${e.action}: ${e.summary}`
           : e.kind === 'thesis_check'
@@ -257,7 +262,7 @@ function dataSnapshot(context) {
   return `${focus}
 <datenstand datum="${todayIso()}" letzter_prueflauf="${d.signals?.runAt || 'noch keiner'}" kurse_vom="${d.prices?.asOf || 'unbekannt'}">
 Beträge in CHF sind mit den Wechselkursen des letzten Prüflaufs umgerechnet. Kurse sind Tagesschlusskurse in Originalwährung.
-Depotwert total CHF ${chf(v.totalChf)}, Basis total CHF ${chf(v.costTotalChf)} (Startkurs bzw. Einstand je nach Depot).
+Depotwert total CHF ${chf(v.totalChf)}, Basis total CHF ${chf(v.costTotalChf)} (Startkurs bzw. Einstand je nach Depot), Gesamtertrag CHF ${chf(v.returnChf)} (davon Kurs ${chf(v.pnlChf)}, Zahlungen ${chf(v.incomeChf)}, Verkäufe ${chf(v.realizedChf)}, Gebühren ${chf(-v.feesChf)}).
 
 <depots>
 ${JSON.stringify(depots, null, 1)}

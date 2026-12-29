@@ -186,7 +186,8 @@ const round = (x, d = 6) => Math.round(x * 10 ** d) / 10 ** d;
  * Wendet einen Trade auf das Depot an und gibt ein neues Depot zurück.
  * trade: { side:'buy'|'sell', symbol, depotId (ohne Angabe: erstes Depot), shares, price (Originalwährung), fxRate (-> CHF), feesChf,
  *          date, meta?: {yahoo,name,type,currency} für neue Positionen }
- * Rückgabe: { depot, realizedChf, realizedBasis, cashAfter } (realized* nur bei Verkauf; cashAfter = freier Betrag danach oder null)
+ * Rückgabe: { depot, realizedChf, realizedBasis, realizedByBasis, cashAfter } (realized* nur bei Verkauf; cashAfter = freier Betrag danach oder null)
+ * realizedByBasis { start, cost }: Ergebnis für beide Basis-Einstellungen, damit es nach einem Wechsel stimmt.
  */
 export function applyTrade(depot, trade) {
   const base = normalizeDepot(depot);
@@ -202,6 +203,7 @@ export function applyTrade(depot, trade) {
   if (!(qty > 0) || !(price >= 0)) throw new Error('Stückzahl und Kurs müssen positiv sein.');
   let realizedChf = null;
   let realizedBasis = null;
+  let realizedByBasis = null;
 
   if (trade.side === 'buy') {
     const addChf = qty * price * rate + fees;
@@ -252,6 +254,11 @@ export function applyTrade(depot, trade) {
       realizedChf = round(qty * price * rate - fees - b.chf * part, 2);
       realizedBasis = b.kind;
     }
+    const result = (basis) => {
+      const { chf } = basisOf(p, basis);
+      return known(chf) ? round(qty * price * rate - fees - chf * part, 2) : null;
+    };
+    realizedByBasis = { start: result('start'), cost: result('cost') };
     if (known(p.costChf)) p.costChf = round(p.costChf * (1 - part), 2);
     if (known(p.startChf)) p.startChf = round(p.startChf * (1 - part), 2);
     p.shares = round(p.shares - qty);
@@ -276,7 +283,7 @@ export function applyTrade(depot, trade) {
     return y;
   });
   const cashAfter = depots.find((x) => x.id === depotId).cashChf;
-  return { depot: { ...base, depots, positions }, realizedChf, realizedBasis, cashAfter, reinvestedChf };
+  return { depot: { ...base, depots, positions }, realizedChf, realizedBasis, realizedByBasis, cashAfter, reinvestedChf };
 }
 
 /**
@@ -302,6 +309,21 @@ export function applyDividend(depot, div) {
   });
   const dp = depots.find((x) => x.id === depotId);
   return { depot: { ...base, depots }, cashAfter: dp.cashChf, poolAfter: dp.dividendPoolChf };
+}
+
+/**
+ * Bucht eine Gebühr oder Spesen (Depotgebühr, Steuerauszug). Sie senkt nur den Barbestand,
+ * die Erträge zum Reinvestieren bleiben gleich. Negativer Betrag: Storno.
+ * toCash = false: frühere Gebühr nur nachtragen. Rückgabe: { depot, cashAfter }
+ */
+export function applyFee(depot, fee) {
+  const base = normalizeDepot(depot);
+  const depotId = fee.depotId || base.depots[0].id;
+  if (!base.depots.some((x) => x.id === depotId)) throw new Error('Unbekanntes Depot.');
+  const amount = Number(fee.amountChf);
+  if (!Number.isFinite(amount) || amount === 0) throw new Error('Bitte den Betrag der Gebühr angeben.');
+  const depots = base.depots.map((x) => (x.id === depotId && known(x.cashChf) && fee.toCash !== false ? { ...x, cashChf: round(x.cashChf - amount, 2) } : x));
+  return { depot: { ...base, depots }, cashAfter: depots.find((x) => x.id === depotId).cashChf };
 }
 
 /**
@@ -351,11 +373,11 @@ export function lastBuyDate(journal, symbol, depotId = null) {
   return buys.length ? buys.sort().at(-1) : null;
 }
 
-/** Regeltreue pro Monat: Anteil Trades mit auslösender Regel. */
+/** Regeltreue pro Monat: Anteil Trades mit auslösender Regel. Nachgetragene frühere Trades zählen nicht. */
 export function ruleAdherence(journal) {
   const months = new Map();
   for (const e of journal.entries) {
-    if (e.kind !== 'trade') continue;
+    if (e.kind !== 'trade' || e.backfilled) continue;
     const m = e.date.slice(0, 7);
     const row = months.get(m) || { month: m, trades: 0, withRule: 0, realizedRuleChf: 0, realizedSpontChf: 0 };
     row.trades++;

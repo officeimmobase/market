@@ -320,18 +320,39 @@ export function incomeByType(journal, { depotIds = null, year = null } = {}) {
 }
 
 /**
- * Ergänzt eine Bewertung aus valuate() um erhaltene Zahlungen:
- * Zeilen: incomeChf, returnChf (Kurs + Zahlungen), returnPct.
- * Summe: incomeChf (alle Zahlungen der Depots, auch verkaufter Titel), returnChf, returnPct.
+ * Ab wann zählen Verkäufe und Gebühren eines Depots mit Basis Startkurs?
+ * Ab dem frühesten Stichtag bzw. ersten in der App erfassten Trade, nach einem Neustart des Depots ab diesem.
+ */
+function startOf(rows, entries, depotId) {
+  const own = entries.filter((e) => e.depotId === depotId && e.date);
+  const dates = [...rows.filter((r) => r.depotId === depotId && r.startDate).map((r) => r.startDate), ...own.filter((e) => e.kind === 'trade' && !e.backfilled).map((e) => e.date)];
+  const restart = own.filter((e) => e.kind === 'depot_change' && e.action === 'Neustart').sort((a, b) => (a.at || a.date).localeCompare(b.at || b.date)).at(-1);
+  return { from: dates.sort()[0] || null, restart };
+}
+
+/** Realisiertes Ergebnis eines Verkaufs passend zur Basis des Depots, oder null. */
+function realizedOf(e, basis) {
+  if (e.realizedByBasis) return known(e.realizedByBasis[basis]) ? e.realizedByBasis[basis] : null;
+  // Ältere und nachgetragene Einträge kennen nur eine Basis. Ein Gewinn ab Einstand gehört nicht in ein Depot ab Startkurs.
+  if (!known(e.realizedChf) || (basis === 'start' && e.realizedBasis === 'cost')) return null;
+  return e.realizedChf;
+}
+
+/**
+ * Ergänzt eine Bewertung aus valuate() um erhaltene Zahlungen, Ergebnisse aus Verkäufen und Gebühren:
+ * Zeilen: incomeChf, realizedChf (Teilverkäufe), returnChf (Kurs + Zahlungen + Verkäufe), returnPct.
+ * Summe: incomeChf und realizedChf (auch verkaufter Titel), feesChf (Betrag der Gebühren, positiv), returnChf, returnPct.
  * Zahlungen vor dem Bezugsdatum einer Position zählen nicht, weil auch ihr Kursgewinn erst dort beginnt.
+ * Kauf- und Verkaufsgebühren der erfassten Trades stecken schon in Einstand bzw. realisiertem Ergebnis.
  * Die Regeln rechnen bewusst weiter nur mit dem Kurs.
  */
 export function withIncome(v, journal, depots, depotIds = null) {
   const bm = basisMap(depots);
+  const entries = journal?.entries || [];
   const sum = new Map();
   let total = 0;
   const since = new Map(v.rows.map((r) => [posKey(r), basisOf(r, bm.get(r.depotId) || 'start').since]));
-  for (const e of journal?.entries || []) {
+  for (const e of entries) {
     if (!valid(e) || (depotIds && !depotIds.includes(e.depotId))) continue;
     const k = e.symbol ? posKey(e) : null;
     const from = k ? since.get(k) : null;
@@ -339,11 +360,49 @@ export function withIncome(v, journal, depots, depotIds = null) {
     total += e.netChf;
     if (k) sum.set(k, (sum.get(k) || 0) + e.netChf);
   }
+
+  const starts = new Map();
+  const counts = (e) => {
+    if (bm.get(e.depotId) !== 'start') return true;
+    if (!starts.has(e.depotId)) starts.set(e.depotId, startOf(v.rows, entries, e.depotId));
+    const { from, restart } = starts.get(e.depotId);
+    if (from && e.date < from) return false;
+    return !restart || e.date > restart.date || (e.date === restart.date && (e.at || '') >= (restart.at || ''));
+  };
+  const sold = new Map();
+  let realizedTotal = 0;
+  let fees = 0;
+  for (const e of entries) {
+    const sale = e.kind === 'trade' && e.side === 'sell';
+    const fee = e.kind === 'fee' && !e.cancelled && known(e.amountChf);
+    // Einträge gelöschter Depots zählen nicht; ältere Trades ohne Depot gehören ins erste.
+    const depotId = e.depotId || depots?.[0]?.id;
+    if ((!sale && !fee) || !e.date || !bm.has(depotId) || (depotIds && !depotIds.includes(depotId)) || !counts({ ...e, depotId })) continue;
+    if (fee) {
+      fees += e.amountChf;
+      continue;
+    }
+    const res = realizedOf(e, bm.get(depotId));
+    if (res == null) continue;
+    realizedTotal += res;
+    const k = posKey({ depotId, symbol: e.symbol });
+    // Nach einem Rückkauf gehört ein früherer Verkauf nur noch ins Total.
+    if (!since.has(k) || (since.get(k) && e.date < since.get(k))) continue;
+    const s = sold.get(k) || { realized: 0, basis: 0 };
+    s.realized += res;
+    if (known(e.amountChf)) s.basis += Math.max(e.amountChf - (e.feesChf || 0) - res, 0);
+    sold.set(k, s);
+  }
+
   const rows = v.rows.map((r) => {
     const incomeChf = round(sum.get(posKey(r)) || 0);
-    const add = r.basisChf > 0 ? (incomeChf / r.basisChf) * 100 : 0;
-    return { ...r, incomeChf, returnChf: r.pnlChf != null ? r.pnlChf + incomeChf : null, returnPct: r.pnlPct != null ? r.pnlPct + add : null };
+    const s = sold.get(posKey(r)) || { realized: 0, basis: 0 };
+    const realizedChf = round(s.realized);
+    // Prozent nach Teilverkäufen: gemessen an der Basis der verkauften und der verbliebenen Stücke.
+    const base = r.basisChf > 0 ? r.basisChf + s.basis : 0;
+    const returnPct = r.pnlPct == null ? null : base ? (r.pnlPct * r.basisChf + (incomeChf + realizedChf) * 100) / base : r.pnlPct;
+    return { ...r, incomeChf, realizedChf, returnChf: r.pnlChf != null ? r.pnlChf + incomeChf + realizedChf : null, returnPct };
   });
-  const returnChf = v.pnlChf + total;
-  return { ...v, rows, incomeChf: round(total), returnChf, returnPct: v.costTotalChf ? (returnChf / v.costTotalChf) * 100 : null };
+  const returnChf = v.pnlChf + total + realizedTotal - fees;
+  return { ...v, rows, incomeChf: round(total), realizedChf: round(realizedTotal), feesChf: round(fees), returnChf, returnPct: v.costTotalChf ? (returnChf / v.costTotalChf) * 100 : null };
 }
