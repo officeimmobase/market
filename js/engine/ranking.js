@@ -9,7 +9,7 @@
 // Die Verkaufs-Rangliste nutzt dieselben Gewichte, mit umgekehrter Bedeutung.
 
 import { valuate, posKey, normalizeDepot } from './portfolio.js';
-import { appliesTo, volStopDistance, RULE_TYPES } from './rules.js';
+import { appliesTo, volStopDistance, trancheChf, RULE_TYPES } from './rules.js';
 
 export const RANK_FACTORS = {
   room: {
@@ -105,7 +105,9 @@ export function buyPriceFactor(q, divRule = null) {
 
 /**
  * Rangliste berechnen.
- * @returns {{ buy: object[], sell: object[] }}  je Eintrag: symbol, name, kind, depotId, total, parts, notes, signal
+ * @returns {{ buy: object[], sell: object[] }}  je Eintrag: symbol, name, kind, depotId, total, parts, notes, signal, clear
+ * clear: klares Signal. Kauf: Regel ausgelöst, nichts sperrt, Platz und Geld sind da und kein Verkaufssignal.
+ * Verkauf: Verkaufsregel ausgelöst oder These gescheitert. Ein Titel ist nie in beiden Listen klar.
  */
 export function rank({ depot: rawDepot, watchlist, rules, prices, signals, journal, research, state, today, weights }) {
   const depot = normalizeDepot(rawDepot);
@@ -142,7 +144,7 @@ export function rank({ depot: rawDepot, watchlist, rules, prices, signals, journ
   const sell = [];
   const candidates = [
     ...depot.positions.map((p) => ({ symbol: p.symbol, name: p.name, kind: 'position', depotId: p.depotId, held: true })),
-    ...(watchlist?.items || []).filter((x) => x.depotId && !depot.positions.some((p) => p.symbol === x.symbol && p.depotId === x.depotId)).map((x) => ({ symbol: x.symbol, name: x.name, kind: 'watch', depotId: x.depotId, held: false })),
+    ...(watchlist?.items || []).filter((x) => x.depotId && !depot.positions.some((p) => p.symbol === x.symbol && p.depotId === x.depotId)).map((x) => ({ symbol: x.symbol, name: x.name, kind: 'watch', depotId: x.depotId, held: false, soldAt: x.soldAt || null })),
   ];
 
   for (const c of candidates) {
@@ -154,6 +156,7 @@ export function rank({ depot: rawDepot, watchlist, rules, prices, signals, journ
     const maxRule = ruleList.find((r) => r.type === 'max_weight' && appliesTo(r, c.symbol, c.held ? c.depotId : c.depotId));
     const secs = sectorsFor(c.symbol, c.depotId).map((r) => sectorInfo(r, c.depotId));
     const notes = [];
+    let full = !!maxRule && wNow >= Number(maxRule.params.pct);
 
     // Platz im Depot
     const roomW = maxRule ? clamp(1 - wNow / Number(maxRule.params.pct)) : 0.5;
@@ -161,9 +164,13 @@ export function rank({ depot: rawDepot, watchlist, rules, prices, signals, journ
     if (secs.length) {
       roomS = Math.min(...secs.map((s) => clamp(1 - s.weight / s.pct)));
       for (const s of secs) {
-        if (s.weight >= s.pct) notes.push(`Sektor «${s.name}» voll (${s.weight.toFixed(1)} % von ${s.pct} %)`);
+        if (s.weight >= s.pct) {
+          full = true;
+          notes.push(`Sektor «${s.name}» voll (${s.weight.toFixed(1)} % von ${s.pct} %)`);
+        }
         if (!c.held && s.count >= s.maxTitles) {
           roomS = 0;
+          full = true;
           notes.push(`Sektor «${s.name}» hat schon ${s.count} Titel (Faustregel max. ${s.maxTitles})`);
         }
       }
@@ -178,15 +185,27 @@ export function rank({ depot: rawDepot, watchlist, rules, prices, signals, journ
     const basket = ruleList.some((r) => r.type === 'thesis_review' && appliesTo(r, c.symbol, c.depotId));
 
     // Kauf: nur Titel, für die eine Kauf- oder Nachkaufregel gilt (Umbau-Kandidaten ohne Zukauf fallen weg)
-    const buyRules = ruleList.filter((r) => ['kauf', 'nachkauf'].includes(RULE_TYPES[r.type]?.group) && !RULE_TYPES[r.type]?.constraint && (c.kind === 'watch' ? (r.scope?.all || (r.scope?.symbols || []).includes(c.symbol)) && !r.scope?.depotIds?.length : appliesTo(r, c.symbol, c.depotId)));
+    const watchApplies = (r) => (c.soldAt ? appliesTo(r, c.symbol, c.depotId) : (r.scope?.all || (r.scope?.symbols || []).includes(c.symbol)) && !r.scope?.depotIds?.length);
+    const buyRules = ruleList.filter((r) => ['kauf', 'nachkauf'].includes(RULE_TYPES[r.type]?.group) && !RULE_TYPES[r.type]?.constraint && (c.kind === 'watch' ? watchApplies(r) : appliesTo(r, c.symbol, c.depotId)));
     const wlEntry = c.kind === 'watch' && Number((watchlist?.items || []).find((x) => x.symbol === c.symbol)?.entryPrice) > 0;
     const buyable = buyRules.length > 0 || wlEntry;
-    const divRule = ruleList.find((r) => r.type === 'dividend_yield_buy' && (c.kind === 'watch' ? (r.scope?.symbols || []).includes(c.symbol) && !r.scope?.depotIds?.length : appliesTo(r, c.symbol, c.depotId)));
+    const divRule = ruleList.find((r) => r.type === 'dividend_yield_buy' && (c.kind === 'watch' ? watchApplies(r) : appliesTo(r, c.symbol, c.depotId)));
     const pb = buyPriceFactor(q, divRule);
     const bParts = { room, price: pb.value, analyst: an.value, thesis };
     const sigs = signalOf(c.symbol, c.depotId, c.kind);
     const buySig = sigs.find((s) => (s.action === 'kauf' || s.action === 'nachkauf') && ['triggered', 'queued'].includes(s.state));
-    if (buyable) buy.push({ ...c, weight: wNow, total: score(bParts, w), parts: bParts, notes: [...pb.notes, ...notes], analyst: an.info, verdict, recovery: !!pb.recovery, signal: buySig ? { state: buySig.state, text: buySig.text, blockedBy: buySig.blockedBy || null, action: buySig.action, ruleType: buySig.ruleType, ruleId: buySig.ruleId } : null });
+    const sellSig = c.held ? sigs.find((s) => s.action === 'verkauf' && s.state === 'triggered') : null;
+    const sellClear = c.held && (!!sellSig || verdict === 'failed');
+    // Reicht das freie Geld nach der Reserve für die Tranche?
+    const cash = depot.depots.find((x) => x.id === c.depotId)?.cashChf ?? null;
+    const reserveRule = ruleList.find((r) => r.type === 'cash_reserve' && appliesTo(r, c.symbol, c.depotId));
+    const avail = cash == null ? null : cash - (reserveRule ? (Number(reserveRule.params.pct) / 100) * d.total : 0);
+    const tranche = buySig ? trancheChf(ruleList.find((r) => r.id === buySig.ruleId), q?.close, fx[q?.currency]) : null;
+    const noMoney = avail != null && (avail <= 0 || (tranche != null && tranche > avail));
+    if (buySig && noMoney) notes.push('freies Geld reicht nicht');
+    if (buySig?.blockedBy) notes.push(`gesperrt: ${buySig.blockedBy}`);
+    const buyClear = !!buySig && !buySig.blockedBy && !full && !noMoney && !sellClear;
+    if (buyable) buy.push({ ...c, clear: buyClear, weight: wNow, total: score(bParts, w), parts: bParts, notes: [...pb.notes, ...notes], analyst: an.info, verdict, recovery: !!pb.recovery, signal: buySig ? { state: buySig.state, text: buySig.text, blockedBy: buySig.blockedBy || null, action: buySig.action, ruleType: buySig.ruleType, ruleId: buySig.ruleId } : null });
 
     // Verkauf (nur gehaltene Titel)
     if (!c.held) continue;
@@ -216,8 +235,8 @@ export function rank({ depot: rawDepot, watchlist, rules, prices, signals, journ
     if (maxRule && wNow > Number(maxRule.params.pct)) sNotes.push(`übergewichtet (${wNow.toFixed(1)} % von max. ${maxRule.params.pct} %)`);
     for (const s of secs) if (s.weight > s.pct) sNotes.push(`Sektor «${s.name}» über Budget`);
     const sParts = { room: (overW + overS) / 2, price: sp, analyst: 1 - an.value, thesis: 1 - thesis };
-    const sellSig = sigs.find((s) => s.action === 'verkauf' && s.state === 'triggered');
-    sell.push({ ...c, weight: wNow, total: score(sParts, w), parts: sParts, notes: sNotes, analyst: an.info, verdict, signal: sellSig ? { state: sellSig.state, text: sellSig.text, action: sellSig.action, ruleType: sellSig.ruleType, ruleId: sellSig.ruleId } : null });
+    if (verdict === 'failed') sNotes.unshift('These gescheitert');
+    sell.push({ ...c, clear: sellClear, weight: wNow, total: score(sParts, w), parts: sParts, notes: sNotes, analyst: an.info, verdict, signal: sellSig ? { state: sellSig.state, text: sellSig.text, action: sellSig.action, ruleType: sellSig.ruleType, ruleId: sellSig.ruleId } : null });
   }
 
   const byTotal = (a, b) => b.total - a.total || a.symbol.localeCompare(b.symbol);

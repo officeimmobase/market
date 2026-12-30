@@ -163,7 +163,18 @@ Mit **Neustart ab heute** setzt du den Startkurs neu: für eine Position im Fens
 
 ## 9. Rangliste und wöchentliche Websuche
 
-Unter **Rangliste** ordnet die App alle Kaufkandidaten und Positionen nach Punkten (0 bis 100): Platz im Depot, Kurs-Situation, Analysten und News, These. Mit den Reglern stellst du ein, wie stark jeder Faktor zählt; «Speichern» hält die Änderung im Journal fest.
+Unter **Rangliste** erscheinen oben nur Titel mit einem klaren Signal:
+
+- **Kaufen:** Eine Kaufregel hat ausgelöst, Gewicht, Sektor und freies Geld lassen den Kauf zu, und der Titel ist nicht nahe am Stop.
+- **Verkaufen:** Eine Verkaufsregel hat ausgelöst oder der letzte Thesen-Check endete mit «gescheitert». Verkauf geht vor, kein Titel steht auf beiden Listen.
+
+Alle übrigen Titel liegen eingeklappt unter «Kein Signal».
+
+**Kein Zukauf nahe am Stop:** Liegt der Kurs höchstens 5 % über der Marke eines Stops, sind Zukäufe gesperrt.
+
+**Nach einem Verkauf:** Ein ganz verkaufter Titel mit einer Kaufregel kommt automatisch auf die Watchlist seines Depots. Dort gelten die gleichen Kaufregeln weiter, frühestens nach dem Mindestabstand zwischen zwei Käufen. Nach einer gescheiterten These kommt er nicht auf die Watchlist.
+
+Innerhalb der Listen ordnet die App nach Punkten (0 bis 100): Platz im Depot, Kurs-Situation, Analysten und News, These. Mit den Reglern stellst du ein, wie stark jeder Faktor zählt; «Speichern» hält die Änderung im Journal fest.
 
 Den Faktor «Analysten und News» liefert eine Websuche mit Claude, einmal pro Woche am Sonntagabend. Sie läuft als geplante Aufgabe im Claude-Projekt «Market» über dein Claude-Abo. Ein API-Schlüssel ist dafür nicht nötig, die Suche zählt aber zum Nutzungslimit des Abos. Das Ergebnis speichert der Workflow **Analysten und News speichern** im Daten-Repository.
 

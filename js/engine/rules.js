@@ -19,6 +19,9 @@ import { valuate, tradesInMonth, lastBuyDate, normalizeDepot, posKey } from './p
 /** Ab welchem Abstand zur Auslöseschwelle ein Titel auf "beobachten" springt. */
 export const NEAR = 0.05;
 
+/** Verkaufsregeln, die vor Verlust schützen. In ihrer Nähe sind Zukäufe gesperrt. */
+export const STOP_TYPES = ['stop_loss', 'trailing_stop', 'vol_stop'];
+
 export const GROUPS = {
   kauf: 'Kauf',
   nachkauf: 'Nachkauf',
@@ -363,9 +366,11 @@ export function evaluate({ depot: rawDepot, watchlist, rules, prices, state, jou
   const tradeLimitReached = tradeLimit && monthTrades >= Number(tradeLimit.params.count);
   if (tradeLimitReached) depotNotes.push(`Monatslimit erreicht: ${monthTrades} von ${tradeLimit.params.count} Trades. Kauf- und Nachkaufsignale sind gesperrt.`);
 
-  const evalSymbol = (symbol, kind, row, q, w) => {
+  // sold: verkaufter Titel auf der Watchlist { depotId, date }. Für ihn gelten die Kaufregeln seines früheren Depots weiter.
+  const evalSymbol = (symbol, kind, row, q, w, sold = null) => {
     const signals = [];
     const depotId = row?.depotId ?? null;
+    const ruleDepot = depotId ?? sold?.depotId ?? null;
     const where = depotId ? `${depotId}/${symbol}` : symbol;
     // score: wie deutlich die Schwelle überschritten ist (in Prozentpunkten), für die Rangfolge im Kaufbudget
     const add = (rule, action, st, text, detail = '', score = null) => signals.push({ ruleId: rule?.id ?? null, ruleType: rule?.type ?? 'watchlist_entry', action, state: st, text, key: `${rule?.id ?? 'watch'}|${where}|${detail}`, ...(st === 'triggered' && score != null ? { score: Math.round(score * 100) / 100 } : {}) });
@@ -373,7 +378,7 @@ export function evaluate({ depot: rawDepot, watchlist, rules, prices, state, jou
     const close = q.close;
 
     for (const rule of ruleList) {
-      if (!appliesTo(rule, symbol, depotId)) continue;
+      if (!appliesTo(rule, symbol, ruleDepot)) continue;
       const p = rule.params || {};
       const def = RULE_TYPES[rule.type];
       if (!def) continue;
@@ -536,14 +541,22 @@ export function evaluate({ depot: rawDepot, watchlist, rules, prices, state, jou
     const buyish = signals.filter((s) => s.action === 'kauf' || s.action === 'nachkauf');
     if (buyish.length) {
       const blocks = [];
-      const gap = ruleList.find((r) => r.type === 'min_gap_days' && appliesTo(r, symbol, depotId));
+      const gap = ruleList.find((r) => r.type === 'min_gap_days' && appliesTo(r, symbol, ruleDepot));
       if (gap) {
         const last = lastBuyDate(journal || { entries: [] }, symbol, depotId);
         if (last) {
           const days = Math.floor((Date.parse(today) - Date.parse(last)) / 86400000);
           if (days < Number(gap.params.days)) blocks.push(`letzter Kauf vor ${days} Tagen (Mindestabstand ${gap.params.days})`);
         }
+        // Nach einem Verkauf gilt derselbe Abstand, sonst käme der Rückkauf schon am nächsten Tag
+        if (sold?.date) {
+          const days = Math.floor((Date.parse(today) - Date.parse(sold.date)) / 86400000);
+          if (days < Number(gap.params.days)) blocks.push(`verkauft vor ${days} Tagen (Mindestabstand ${gap.params.days})`);
+        }
       }
+      // Kein Zukauf, wenn der Stop schon erreicht oder nahe ist (NEAR über der Stop-Marke)
+      const stops = signals.filter((s) => STOP_TYPES.includes(s.ruleType) && s.state !== 'snoozed');
+      if (stops.length) blocks.push(stops.some((s) => s.state === 'triggered') ? 'Stop erreicht' : 'zu nahe am Stop');
       const mw = ruleList.find((r) => r.type === 'max_weight' && appliesTo(r, symbol, depotId));
       if (mw && w != null && w >= Number(mw.params.pct)) blocks.push(`Gewicht bereits ${w.toFixed(1)} % (max. ${mw.params.pct} %)`);
       for (const sr of ruleList.filter((r) => r.type === 'sector_budget' && appliesTo(r, symbol, depotId))) {
@@ -589,7 +602,7 @@ export function evaluate({ depot: rawDepot, watchlist, rules, prices, state, jou
   for (const wl of watchlist?.items || []) {
     if (depot.positions.some((p) => p.symbol === wl.symbol)) continue;
     const q = quotes[wl.symbol];
-    const { signals, noPrice } = evalSymbol(wl.symbol, 'watch', null, q, null);
+    const { signals, noPrice } = evalSymbol(wl.symbol, 'watch', null, q, null, wl.soldAt && wl.depotId ? { depotId: wl.depotId, date: wl.soldAt } : null);
     if (q?.close != null && Number(wl.entryPrice) > 0) {
       const lvl = Number(wl.entryPrice);
       const key = `watch|${wl.symbol}|entry`;
@@ -648,6 +661,25 @@ export function trancheChf(rule, close, fx) {
   if (rule.type === 'below_cost_steps' && rule.params.trancheUnit === 'shares') return t * close * (fx || 0);
   if (rule.type === 'below_cost_steps' || rule.type === 'trend_pullback' || rule.type === 'dividend_yield_buy') return t;
   return null;
+}
+
+/** Kaufregeln (ohne Sperren), die für einen Titel in einem Depot gelten. */
+export function buyRulesFor(rules, symbol, depotId) {
+  return (rules?.rules || []).filter((r) => {
+    const def = RULE_TYPES[r.type];
+    return def && !def.constraint && (def.group === 'kauf' || def.group === 'nachkauf') && validateRule(r).length === 0 && appliesTo(r, symbol, depotId);
+  });
+}
+
+/**
+ * Nach einem vollständigen Verkauf: Eintrag für die Watchlist, damit die Kaufregeln den Titel weiter prüfen.
+ * Null, wenn für den Titel keine Kaufregel gilt, die auch ohne Bestand rechnet, oder die These gescheitert ist.
+ */
+export function watchAfterSale({ position: p, rules, journal, date }) {
+  const usable = buyRulesFor(rules, p.symbol, p.depotId).some((r) => RULE_TYPES[r.type].group === 'kauf' || RULE_TYPES[r.type].watch);
+  const check = (journal?.entries || []).filter((e) => e.kind === 'thesis_check' && e.symbol === p.symbol && (!e.depotId || e.depotId === p.depotId)).at(-1);
+  if (!usable || check?.verdict === 'failed') return null;
+  return { symbol: p.symbol, yahoo: p.yahoo || p.symbol, name: p.name || '', currency: p.currency, type: p.type || 'Aktie', entryPrice: null, reason: p.thesis || '', depotId: p.depotId, ...(p.specialDividends ? { specialDividends: p.specialDividends } : {}), addedAt: date, soldAt: date };
 }
 
 /** Stop-Abstand (Anteil) aus Jahresschwankung: Faktor × Monatsschwankung, begrenzt. */
