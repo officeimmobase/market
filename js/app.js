@@ -3,7 +3,7 @@ import { loadSettings, saveSettings, clearSettings, Repo } from './github.js';
 import { esc, num, chf, pct, cls, date, dateTime, toast, modal, formData, busy } from './ui.js';
 import { valuate, applyTrade, tradesInMonth, ruleAdherence, fxRate, posKey, filterPositions, groupTotals, fillStartPrices, withStart, basisMap, applyDividend, applyFee, dividendStats } from './engine/portfolio.js';
 import { INCOME_TYPES, withIncome, incomeByType, bookIncome, bookExpected, skippedEntry, correctIncome, couponsOf, nextCoupon, dividendTax } from './engine/income.js';
-import { RULE_TYPES, GROUPS, ACTION_LABELS, LEVELS, signalLevel, describeRule, validateRule, parseSteps, appliesTo, applySnoozes, addMonths, buysInMonth } from './engine/rules.js';
+import { RULE_TYPES, GROUPS, ACTION_LABELS, LEVELS, signalLevel, describeRule, watchAfterSale, validateRule, parseSteps, appliesTo, applySnoozes, addMonths, buysInMonth } from './engine/rules.js';
 import { viewChat, viewChatSettings, loadClaudeSettings, saveClaudeSettings, startPositionChat, thesisCheckPrompt, THESIS_VERDICTS } from './chat.js';
 import { showTransfer, scanTransfer } from './transfer.js';
 import { profile, storageKey, sameRepo } from './profile.js';
@@ -556,7 +556,7 @@ function viewStart() {
         return [`${v.rows.length} Titel`, top ? `Grösster: ${esc(top.symbol)} ${pct(top.weightPct, false)}` : ''].filter(Boolean);
       })();
 
-  const buy = rankNow().buy.filter((x) => ids.has(x.depotId));
+  const buy = rankNow().buy.filter((x) => x.clear && ids.has(x.depotId));
   const wl = (d.watchlist.items || []).filter((w) => view.by === 'all' || ids.has(w.depotId)).length;
 
   const cashDepots = inView.filter((x) => x.cashChf != null);
@@ -583,7 +583,7 @@ function viewStart() {
         ${!todo.length && d.signals ? '<span class="todo"><span>Heute ist nichts zu tun.</span></span>' : ''}
         ${later.length ? `<small class="muted">${later.length} zurückgestellt: ${esc(later.slice(0, 3).map((r) => r.item.symbol).join(', '))}${later.length > 3 ? ' …' : ''}</small>` : ''}`, true)}
       ${tile('depots', 'Depots', `<span class="big">${chf(v.totalChf)}</span><small class="${cls(v.returnChf)}"><b>${pct(v.returnPct)}</b> seit Start</small><small class="muted lines">${perDepot.join('<br>')}</small>`)}
-      ${tile('rangliste', 'Kaufideen', buy.length ? `<span class="big">${esc(buy[0].symbol)}</span><small class="muted">Platz 1 der Rangliste</small><small class="muted lines">${buy.slice(1, 3).map((x, i) => `${i + 2}. ${esc(shortName(x))}`).join('<br>')}<br>${wl} Titel auf der Watchlist</small>` : `<span class="big">–</span><small class="muted">keine Kaufkandidaten</small><small class="muted lines">${wl} Titel auf der Watchlist</small>`)}
+      ${tile('rangliste', 'Kaufideen', buy.length ? `<span class="big">${esc(buy[0].symbol)}</span><small class="muted">mit klarem Signal</small><small class="muted lines">${buy.slice(1, 3).map((x, i) => `${i + 2}. ${esc(shortName(x))}`).join('<br>')}<br>${wl} Titel auf der Watchlist</small>` : `<span class="big">–</span><small class="muted">kein klares Kaufsignal</small><small class="muted lines">${wl} Titel auf der Watchlist</small>`)}
       ${tile('geld', 'Freies Geld', cashDepots.length ? `<span class="big ${cash < 0 ? 'neg' : ''}">${chf(cash)}</span>${shownCash.length > 1 ? `<small class="muted">${shownCash.map((x) => `${esc(x.name)} ${chf(x.cashChf)}`).join(' · ')}</small>` : '<small class="muted">CHF</small>'}${budgets.length ? `<small class="muted lines">Käufe im ${monthName()}:<br>${budgets.map((b) => `${esc(b.x.name)} ${b.bought} von ${b.budget}`).join(', ')}</small>` : ''}` : '<span class="big">–</span><small class="muted">nicht erfasst</small>')}
       ${tile('thesen', 'Thesen und Termine', !th.length ? '<span class="big">–</span><small class="muted">keine Titel mit Thesen-Check</small>'
         : overdue ? `<span class="big">${overdue} fällig</span><small class="muted">Thesen-Check jetzt machen</small>`
@@ -1153,6 +1153,7 @@ function openTradeForm(symbol, depotId = null) {
       meta: isNew ? { yahoo: f.newYahoo || s, name: f.newName, currency, type: f.newType } : undefined,
     };
     const rule = d.rules.rules.find((r) => r.id === f.ruleId);
+    let toWatch = false;
     busy(form.querySelector('.primary'), () =>
       store.mutate((data) => {
         const wl = (data.watchlist.items || []).find((w) => w.symbol === s);
@@ -1160,9 +1161,18 @@ function openTradeForm(symbol, depotId = null) {
         const elsewhere = data.depot.positions.find((p) => p.symbol === s);
         if (!isNew && !inDepot && elsewhere) trade.meta = { yahoo: elsewhere.yahoo, name: elsewhere.name, currency: elsewhere.currency, type: elsewhere.type, specialDividends: elsewhere.specialDividends };
         else if (!isNew && !inDepot && wl) trade.meta = { yahoo: wl.yahoo, name: wl.name, currency: wl.currency, type: wl.type || 'Aktie', specialDividends: wl.specialDividends };
+        const before = data.depot.positions.find((p) => p.symbol === s && p.depotId === f.depotId);
         const { depot, realizedChf, realizedBasis, realizedByBasis, cashAfter, reinvestedChf } = applyTrade(data.depot, trade);
         data.depot = { ...depot, updatedAt: new Date().toISOString() };
         if (f.side === 'buy' && wl) data.watchlist.items = data.watchlist.items.filter((w) => w.symbol !== s);
+        const sold = f.side === 'sell' && before && !data.depot.positions.some((p) => p.symbol === s) ? watchAfterSale({ position: before, rules: data.rules, journal: data.journal, date: f.date }) : null;
+        toWatch = false;
+        if (sold) {
+          data.watchlist.items = data.watchlist.items || [];
+          if (wl) Object.assign(wl, { depotId: sold.depotId, soldAt: sold.soldAt });
+          else data.watchlist.items.push(sold);
+          toWatch = true;
+        }
         data.journal.entries.push({
           id: newId('t'),
           kind: 'trade',
@@ -1191,7 +1201,7 @@ function openTradeForm(symbol, depotId = null) {
       }, `Trade: ${f.side === 'buy' ? 'Kauf' : 'Verkauf'} ${s}`),
     ).then(() => {
       dlg.close();
-      toast(f.ruleId ? 'Trade gespeichert' : 'Trade gespeichert und als Regelbruch markiert', f.ruleId ? 'ok' : 'warn');
+      toast(`${f.ruleId ? 'Trade gespeichert' : 'Trade gespeichert und als Regelbruch markiert'}${toWatch ? `. ${s} steht jetzt auf der Watchlist` : ''}`, f.ruleId ? 'ok' : 'warn');
       render();
     }, () => {});
   };
@@ -1731,13 +1741,13 @@ function viewWatchlist() {
     ${viewChips()}
     <section class="card">
       <div class="row-between"><h2>Watchlist</h2><button class="btn primary small" id="add">Titel hinzufügen</button></div>
-      <p class="muted">Titel, die du noch nicht besitzt. Erreicht der Kurs deine Einstiegsmarke, meldet sich die App. Kauf-Regeln mit «alle Titel» gelten auch hier.</p>
+      <p class="muted">Titel, die du noch nicht besitzt. Erreicht der Kurs deine Einstiegsmarke, meldet sich die App. Kauf-Regeln mit «alle Titel» gelten auch hier. Ganz verkaufte Titel mit einer Kaufregel kommen automatisch hierher und werden weiter geprüft.</p>
       ${
         items.length
           ? `<div class="poslist">${items
             .map((w) => {
               const q = d.prices.quotes?.[w.symbol];
-              return `<button type="button" class="posrow" data-sym="${esc(w.symbol)}"><span><strong>${esc(shortName(w))}</strong>${w.depotId && multiDepot() ? ` <span class="chip">${esc(depotName(w.depotId))}</span>` : ''}<br><small class="muted">${esc(w.symbol)}${w.entryPrice ? ` · Marke ${num(Number(w.entryPrice))}` : ''}</small></span><span class="r">${num(q?.close)} <small class="muted">${esc(w.currency)}</small><br>${statusChip(signalsFor(w.symbol))}</span></button>`;
+              return `<button type="button" class="posrow" data-sym="${esc(w.symbol)}"><span><strong>${esc(shortName(w))}</strong>${w.depotId && multiDepot() ? ` <span class="chip">${esc(depotName(w.depotId))}</span>` : ''}<br><small class="muted">${esc(w.symbol)}${w.entryPrice ? ` · Marke ${num(Number(w.entryPrice))}` : ''}${w.soldAt ? ` · verkauft am ${date(w.soldAt)}` : ''}</small></span><span class="r">${num(q?.close)} <small class="muted">${esc(w.currency)}</small><br>${statusChip(signalsFor(w.symbol))}</span></button>`;
             })
             .join('')}</div>
           <div class="tablewrap wideonly"><table class="grid"><thead><tr><th>Titel</th><th class="r">Kurs</th><th class="r">Einstiegsmarke</th><th class="r">Abstand</th><th>Kaufgrund</th><th>Status</th></tr></thead><tbody>
@@ -1781,7 +1791,7 @@ function openWatch(symbol) {
     e.preventDefault();
     const f = formData(form);
     const sym = f.symbol.toUpperCase();
-    const item = { symbol: sym, yahoo: f.yahoo || sym, name: f.name, currency: f.currency, type: f.type, entryPrice: f.entryPrice ? Number(f.entryPrice) : null, reason: f.reason, ...(f.depotId ? { depotId: f.depotId } : {}), ...(w?.specialDividends ? { specialDividends: w.specialDividends } : {}), addedAt: w?.addedAt || todayIso() };
+    const item = { symbol: sym, yahoo: f.yahoo || sym, name: f.name, currency: f.currency, type: f.type, entryPrice: f.entryPrice ? Number(f.entryPrice) : null, reason: f.reason, ...(f.depotId ? { depotId: f.depotId } : {}), ...(w?.specialDividends ? { specialDividends: w.specialDividends } : {}), ...(w?.soldAt && f.depotId === w.depotId ? { soldAt: w.soldAt } : {}), addedAt: w?.addedAt || todayIso() };
     busy(form.querySelector('.primary'), () =>
       store.mutate((data) => {
         data.watchlist.items = data.watchlist.items || [];
@@ -1805,6 +1815,7 @@ function openWatch(symbol) {
 
 // ---------- Rangliste ----------
 
+let quietOpen = false; // «Kein Signal» aufgeklappt
 let rankDraft = null; // Gewichte, die gerade mit den Reglern verschoben, aber noch nicht gespeichert sind
 
 function viewRanking() {
@@ -1897,19 +1908,37 @@ function drawRankLists() {
             </tr>`,
           )
           .join('')}</tbody></table></div>`
-      : `<p class="muted">${kind === 'buy' ? 'Keine Kaufkandidaten in dieser Ansicht.' : 'Keine Positionen in dieser Ansicht.'}</p>`;
+      : `<p class="muted">${kind === 'buy' ? 'Kein Titel mit klarem Kaufsignal.' : 'Kein Titel mit klarem Verkaufssignal.'}</p>`;
 
+  const buy = r.buy.filter(inView);
+  const sell = r.sell.filter(inView);
+  const none = (list, title, kind) => (list.length ? `<h3>${title}</h3>${table(list, kind)}` : '');
+  const restBuy = buy.filter((x) => !x.clear);
+  // Titel mit klarem Signal nicht auf der anderen Seite nochmals zeigen
+  const clearKeys = new Set([...buy, ...sell].filter((x) => x.clear).map((x) => `${x.depotId}/${x.symbol}`));
+  const waiting = restBuy.filter((x) => !clearKeys.has(`${x.depotId}/${x.symbol}`));
+  const listed = new Set(waiting.map((x) => `${x.depotId}/${x.symbol}`));
+  const others = sell.filter((x) => !x.clear && !clearKeys.has(`${x.depotId}/${x.symbol}`) && !listed.has(`${x.depotId}/${x.symbol}`));
+  const quiet = waiting.length + others.length;
   document.getElementById('rlists').innerHTML = `
     <section class="card">
-      <h2>Kaufen: wer zuerst Geld bekommt</h2>
-      <p class="muted small">Positionen mit einer Kauf- oder Nachkaufregel und Watchlist-Titel mit Ziel-Depot. Die Punkte ordnen nur; ob jetzt gekauft wird, sagen weiterhin die Regeln (Markierung «Signal»).</p>
-      ${table(r.buy.filter(inView), 'buy')}
+      <h2>Kaufen</h2>
+      <p class="muted small">Eine Kaufregel hat ausgelöst, Platz und freies Geld sind da, und der Stop ist nicht in der Nähe. Der oberste Titel bekommt zuerst Geld.</p>
+      ${table(buy.filter((x) => x.clear), 'buy')}
     </section>
     <section class="card">
-      <h2>Verkaufen: was zuerst abgegeben wird</h2>
-      <p class="muted small">Für den Fall, dass du Geld brauchst oder umbauen willst. Rohstoff-Korb: Kurs zählt nur halb, dort entscheidet der Thesen-Check.</p>
-      ${table(r.sell.filter(inView), 'sell')}
-    </section>`;
+      <h2>Verkaufen</h2>
+      <p class="muted small">Eine Verkaufsregel hat ausgelöst oder die These ist gescheitert. Verkauf geht vor: Der Titel erscheint dann nicht unter Kaufen.</p>
+      ${table(sell.filter((x) => x.clear), 'sell')}
+    </section>
+    ${quiet ? `<details class="more" id="quiet" ${quietOpen ? 'open' : ''}><summary>Kein Signal (${quiet} Titel)</summary>
+    <section class="card">
+      <p class="muted small">Hier ist nichts zu tun. Die Punkte zeigen nur, welche Titel einem Kauf näher sind.</p>
+      ${none(waiting, 'Mit Kaufregel', 'buy')}
+      ${none(others, 'Ohne Kaufregel', 'sell')}
+    </section></details>` : ''}`;
+  const q = document.getElementById('quiet');
+  if (q) q.ontoggle = () => (quietOpen = q.open);
 }
 
 // ---------- Regel-Editor ----------
